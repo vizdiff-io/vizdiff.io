@@ -1,7 +1,13 @@
 import { generateKeyPair, SignJWT } from "jose"
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 
 import { verifyGitLabIdToken, authorizeGitLabUpload, parseAutoCreate } from "./gitlabOidc"
+
+const { showCommit, getGitLabClient } = vi.hoisted(() => {
+  const showCommit = vi.fn()
+  return { showCommit, getGitLabClient: vi.fn(() => ({ Commits: { show: showCommit } })) }
+})
+vi.mock("./gitlab", () => ({ getGitLabClient }))
 
 const sha = "a".repeat(40)
 const claims = {
@@ -108,43 +114,117 @@ describe("GitLab upload trust", () => {
       verifyGitLabIdToken(hs, "https://vizdiff.example.com", publicKey),
     ).rejects.toThrow()
   })
-  it("binds uploads to signed refs and commits", () => {
-    expect(() => authorizeGitLabUpload(claims, upload)).not.toThrow()
+  it("uses the signed commit without an override or lookup", async () => {
+    await expect(authorizeGitLabUpload(claims, upload)).resolves.toBe(sha)
+    expect(showCommit).not.toHaveBeenCalled()
+  })
+
+  it("binds uploads to signed refs and commits and requires MR metadata", async () => {
     for (const forged of [
       { branch: "main" },
       { commitSha: "c".repeat(40) },
       { prNumber: undefined },
       { baseCommitSha: undefined },
     ]) {
-      expect(() => authorizeGitLabUpload(claims, { ...upload, ...forged })).toThrow()
+      await expect(authorizeGitLabUpload(claims, { ...upload, ...forged })).rejects.toThrow()
     }
   })
-  it("only allows protected branch pipelines to upload baselines", () => {
+
+  it("only allows protected branch pipelines to upload baselines", async () => {
+    const baseline = { commitSha: sha, branch: "main" }
+    const push = { ...claims, ref: "main", pipeline_source: "push" }
     for (const ref_protected of [true, "true"]) {
-      expect(() =>
-        authorizeGitLabUpload(
-          { ...claims, ref: "main", ref_protected, pipeline_source: "push" },
-          { commitSha: sha, branch: "main" },
-        ),
-      ).not.toThrow()
+      await expect(authorizeGitLabUpload({ ...push, ref_protected }, baseline)).resolves.toBe(sha)
     }
     for (const ref_protected of [false, "false", "yes", undefined]) {
-      expect(() =>
-        authorizeGitLabUpload(
-          { ...claims, ref: "main", ref_protected },
-          { commitSha: sha, branch: "main" },
-        ),
-      ).toThrow()
+      await expect(authorizeGitLabUpload({ ...push, ref_protected }, baseline)).rejects.toThrow()
     }
-    expect(() =>
-      authorizeGitLabUpload(
-        { ...claims, ref: "main", ref_protected: true },
-        { commitSha: sha, branch: "main" },
-      ),
-    ).toThrow()
-    expect(() =>
+    await expect(
+      authorizeGitLabUpload({ ...claims, ref: "main", ref_protected: true }, baseline),
+    ).rejects.toThrow()
+    await expect(
       authorizeGitLabUpload({ ...claims, ref_type: "tag", ref_protected: true }, upload),
-    ).toThrow()
+    ).rejects.toThrow()
+  })
+
+  describe("status commit override", () => {
+    const target = "c".repeat(40)
+    const source = "d".repeat(40)
+
+    function mockCommits(mergeRefSha = sha) {
+      showCommit.mockReset()
+      showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [target, source] })
+      showCommit.mockResolvedValueOnce({ id: mergeRefSha })
+    }
+
+    it("accepts the source parent of the verified merged-results commit", async () => {
+      mockCommits()
+      await expect(
+        authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
+      ).resolves.toBe(source)
+      expect(getGitLabClient).toHaveBeenCalledWith("https://gitlab.com")
+      expect(showCommit.mock.calls).toEqual([
+        [42, sha],
+        [42, "refs/merge-requests/7/merge"],
+      ])
+    })
+
+    it.each([target, "e".repeat(40), ""])(
+      "rejects invalid status SHA %j",
+      async (statusCommitSha) => {
+        mockCommits()
+        await expect(
+          authorizeGitLabUpload(claims, { ...upload, statusCommitSha }),
+        ).rejects.toMatchObject({ status: 403 })
+      },
+    )
+
+    it("does not treat the parents of an ordinary detached MR commit as source heads", async () => {
+      mockCommits("e".repeat(40))
+      await expect(
+        authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
+      ).rejects.toMatchObject({ status: 403 })
+    })
+
+    it("rejects a detached MR with no merge ref", async () => {
+      showCommit.mockReset()
+      showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [target, source] })
+      showCommit.mockRejectedValueOnce(
+        new Error("Not found", { cause: { response: { status: 404 } } }),
+      )
+      await expect(
+        authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
+      ).rejects.toMatchObject({ status: 403 })
+    })
+
+    it("accepts the signed commit for an MR without a lookup", async () => {
+      showCommit.mockReset()
+      await expect(
+        authorizeGitLabUpload(claims, { ...upload, statusCommitSha: sha }),
+      ).resolves.toBe(sha)
+      expect(showCommit).not.toHaveBeenCalled()
+    })
+
+    it("rejects an override outside an MR or with an unsigned upload SHA", async () => {
+      showCommit.mockReset()
+      await expect(
+        authorizeGitLabUpload(
+          { ...claims, pipeline_source: "push" },
+          { ...upload, statusCommitSha: sha },
+        ),
+      ).rejects.toMatchObject({ status: 403 })
+      await expect(
+        authorizeGitLabUpload(claims, { ...upload, commitSha: source, statusCommitSha: source }),
+      ).rejects.toMatchObject({ status: 403 })
+      expect(showCommit).not.toHaveBeenCalled()
+    })
+
+    it("fails closed when GitLab cannot verify the commit", async () => {
+      showCommit.mockReset().mockRejectedValueOnce(new Error("GitLab unreachable"))
+      await expect(
+        authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
+      ).rejects.toMatchObject({ status: 502 })
+    })
   })
   it("parses exact per-repository owner mappings and refuses ambiguous configuration", () => {
     expect(parseAutoCreate("example/website=owner@example.com").get("example/website")).toBe(

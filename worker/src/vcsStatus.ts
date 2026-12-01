@@ -154,7 +154,7 @@ async function reconstructCheckData(
     return {
       gitlabCheckData: {
         projectId: repoId,
-        commitSha: screenshotTest.commitSha,
+        commitSha: screenshotTest.gitlabStatusCommitSha ?? screenshotTest.commitSha,
         gitlabHost: project.gitlabHost ?? GITLAB_HOST,
       },
     }

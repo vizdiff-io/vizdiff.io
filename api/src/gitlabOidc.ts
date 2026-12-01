@@ -1,7 +1,11 @@
 import { createRemoteJWKSet, jwtVerify } from "jose"
 import type { JWTVerifyGetKey, JWTPayload } from "jose"
 
-const keys = createRemoteJWKSet(new URL("https://gitlab.com/oauth/discovery/keys"), {
+import { getGitLabClient } from "./gitlab"
+
+const GITLAB_ISSUER = "https://gitlab.com"
+
+const keys = createRemoteJWKSet(new URL("/oauth/discovery/keys", GITLAB_ISSUER), {
   timeoutDuration: 5000,
 })
 const SETTING = "GITLAB_OIDC_AUTO_CREATE"
@@ -40,7 +44,7 @@ export async function verifyGitLabIdToken(
   key: JWTVerifyGetKey | CryptoKey = keys,
 ): Promise<JWTPayload> {
   const options = {
-    issuer: "https://gitlab.com",
+    issuer: GITLAB_ISSUER,
     audience,
     algorithms: ["RS256"],
     requiredClaims: [
@@ -86,12 +90,16 @@ export async function verifyGitLabIdToken(
 }
 export type UploadIdentity = {
   commitSha: string
+  statusCommitSha?: string
   branch: string
   prNumber?: number
   baseCommitSha?: string
   baseBranch?: string
 }
-export function authorizeGitLabUpload(c: JWTPayload, upload: UploadIdentity): void {
+export async function authorizeGitLabUpload(
+  c: JWTPayload,
+  upload: UploadIdentity,
+): Promise<string> {
   if (c.ref_type !== "branch" || c.sha !== upload.commitSha || c.ref !== upload.branch) {
     throw new UploadAuthError("Upload branch and commit must match GitLab CI token")
   }
@@ -103,6 +111,59 @@ export function authorizeGitLabUpload(c: JWTPayload, upload: UploadIdentity): vo
   if (baseline && !isProtectedBranchUpload(c)) {
     throw new UploadAuthError("Baseline uploads require a protected branch pipeline")
   }
+
+  const { commitSha, statusCommitSha, prNumber } = upload
+  if (statusCommitSha === undefined) {
+    return commitSha
+  }
+  if (c.pipeline_source !== "merge_request_event") {
+    throw new UploadAuthError("A status commit override requires a GitLab merge request pipeline")
+  }
+  if (!/^[a-f0-9]{40}$/.test(statusCommitSha)) {
+    throw new UploadAuthError("Invalid x-vizdiff-status-commit-sha")
+  }
+  if (statusCommitSha === commitSha) {
+    return commitSha
+  }
+
+  const projectId = Number(c.project_id)
+  let client
+  let commit
+  try {
+    client = getGitLabClient(GITLAB_ISSUER)
+    commit = await client.Commits.show(projectId, commitSha)
+  } catch {
+    throw new UploadAuthError("Could not verify status commit against GitLab", 502)
+  }
+  if (commit.id !== commitSha || !Array.isArray(commit.parent_ids)) {
+    throw new UploadAuthError("Invalid commit response from GitLab", 502)
+  }
+  if (
+    commit.parent_ids[0] === statusCommitSha ||
+    !commit.parent_ids.slice(1).includes(statusCommitSha)
+  ) {
+    throw new UploadAuthError(
+      "Status commit must be a non-first parent of the signed GitLab commit",
+    )
+  }
+
+  // An ordinary detached MR pipeline can also run on a merge commit. Confirm GitLab's
+  // merge ref points at the signed commit before treating its parents as target and source.
+  let mergeCommit
+  try {
+    mergeCommit = await client.Commits.show(projectId, `refs/merge-requests/${prNumber}/merge`)
+  } catch (error) {
+    const cause = (error as { cause?: { response?: { status?: number } } } | null)?.cause
+    if (cause?.response?.status === 404) {
+      throw new UploadAuthError("Signed commit is not the GitLab merge request's merged result")
+    }
+    throw new UploadAuthError("Could not verify the GitLab merged-results ref", 502)
+  }
+  if (mergeCommit.id !== commitSha) {
+    throw new UploadAuthError("Signed commit is not the GitLab merge request's merged result")
+  }
+
+  return statusCommitSha
 }
 
 export function isProtectedBranchUpload(c: JWTPayload): boolean {

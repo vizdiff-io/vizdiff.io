@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => {
     resolveProject: vi.fn(),
     getProjectByToken: vi.fn(),
     showProject: vi.fn(),
+    showCommit: vi.fn(),
+    editStatus: vi.fn(),
     s3Upload: vi.fn(),
     uploadDone: vi.fn().mockResolvedValue({}),
     createScreenshotTest: vi.fn(),
@@ -30,15 +32,16 @@ vi.mock("../gitlabOidc", async (importOriginal) => ({
 }))
 vi.mock("../environment", () => ({
   APP_URL: "https://vizdiff.example.com",
-  ENABLE_VCS_STATUS: false,
+  ENABLE_VCS_STATUS: true,
   GITHUB_ENABLED: false,
   GITLAB_HOST: "https://gitlab.com",
   S3_BUCKET_NAME: "test-uploads",
 }))
-vi.mock("../gitlab", () => ({
-  getGitLabClient: vi.fn(() => ({ Projects: { show: mocks.showProject } })),
-  getGitLabHostConfig: vi.fn(),
-  updateGitLabCommitStatus: vi.fn(),
+vi.mock("@gitbeaker/rest", () => ({
+  Gitlab: class {
+    Projects = { show: mocks.showProject }
+    Commits = { show: mocks.showCommit, editStatus: mocks.editStatus }
+  },
 }))
 vi.mock("../github", () => ({
   getInstallationForOrg: vi.fn(),
@@ -46,7 +49,7 @@ vi.mock("../github", () => ({
 }))
 vi.mock("../log", () => {
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
-  return { log: { child: vi.fn(() => logger) } }
+  return { log: { ...logger, child: vi.fn(() => logger) } }
 })
 vi.mock("../s3", () => ({ s3Client: vi.fn(() => ({})), deleteObjectsByPrefixes: vi.fn() }))
 vi.mock("../screenshotTests", () => ({ createScreenshotTest: mocks.createScreenshotTest }))
@@ -118,6 +121,10 @@ describe("storybook upload authentication boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubEnv("GITLAB_OIDC_AUTO_CREATE", "example/site=owner@example.com")
+    vi.stubEnv(
+      "GITLAB_HOSTS",
+      JSON.stringify([{ host: "https://gitlab.com", token: "service-token" }]),
+    )
     mocks.verify.mockResolvedValue(claims())
     mocks.resolveProject.mockResolvedValue(project)
     mocks.getProjectByToken.mockResolvedValue(project)
@@ -172,6 +179,8 @@ describe("storybook upload authentication boundary", () => {
       testId: 23,
     })
     expect(mocks.s3Upload).toHaveBeenCalledOnce()
+    expect(mocks.editStatus).toHaveBeenCalledWith(42, sha, "pending", expect.any(Object))
+    expect(mocks.showCommit).not.toHaveBeenCalled()
   })
 
   it("rejects unprotected baseline uploads before database creation", async () => {
@@ -191,6 +200,52 @@ describe("storybook upload authentication boundary", () => {
       expect.objectContaining({ baselineEligible: false, prNumber: 19 }),
     )
     expect(mocks.save).toHaveBeenCalledTimes(2)
+  })
+
+  it("sends the verified status SHA to editStatus and the worker without changing build identity", async () => {
+    const statusSha = "c".repeat(40)
+    mocks.showCommit
+      .mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, statusSha] })
+      .mockResolvedValueOnce({ id: sha })
+
+    const res = await upload({ headers: { "x-vizdiff-status-commit-sha": statusSha } })
+
+    expect(res.status).not.toHaveBeenCalled()
+    expect(mocks.editStatus).toHaveBeenCalledWith(
+      42,
+      statusSha,
+      "pending",
+      expect.objectContaining({ name: "vizdiff/visual-tests/ui" }),
+    )
+    expect(mocks.createScreenshotTest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        commitSha: sha,
+        baseCommitSha: baseSha,
+        gitlabStatusCommitSha: statusSha,
+      }),
+    )
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskType: "ingest_storybook",
+        data: expect.objectContaining({
+          gitlabCheckData: {
+            projectId: 42,
+            commitSha: statusSha,
+            gitlabHost: "https://gitlab.com",
+          },
+        }),
+      }),
+    )
+  })
+
+  it("rejects a status override supplied with a static upload token", async () => {
+    const res = await upload({
+      headers: { authorization: "", "x-vizdiff-status-commit-sha": sha },
+      query: { token: "static-token" },
+    })
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(mocks.editStatus).not.toHaveBeenCalled()
+    expectNoUpload()
   })
 
   it("records protected push baselines as eligible", async () => {

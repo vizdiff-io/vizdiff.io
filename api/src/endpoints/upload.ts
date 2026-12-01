@@ -56,6 +56,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
 
   const token = getQueryString("token", req)
   const authorization = req.header("authorization")
+  const statusCommitHeader = req.header("x-vizdiff-status-commit-sha")
   if (!token && !authorization) {
     res.status(400).json({ error: "Missing upload credential" })
     return
@@ -105,6 +106,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
   const uploadId = uuidv7()
   let project
   let baselineEligible = true
+  let statusCommitSha = commitSha
   try {
     const owners = parseAutoCreate(process.env.GITLAB_OIDC_AUTO_CREATE ?? "")
     if (authorization) {
@@ -118,7 +120,14 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
         throw new UploadAuthError("Invalid GitLab CI ID token", 401)
       }
       baselineEligible = isProtectedBranchUpload(claims)
-      authorizeGitLabUpload(claims, { commitSha, branch, baseCommitSha, baseBranch, prNumber })
+      statusCommitSha = await authorizeGitLabUpload(claims, {
+        commitSha,
+        statusCommitSha: statusCommitHeader,
+        branch,
+        baseCommitSha,
+        baseBranch,
+        prNumber,
+      })
       project = await resolveOidcProject(
         await Database(),
         Number(claims.project_id),
@@ -130,6 +139,9 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
       project = await getProjectByToken(token!)
       if (!project) {
         throw new UploadAuthError("Invalid token", 401)
+      }
+      if (statusCommitHeader !== undefined) {
+        throw new UploadAuthError("A status commit override requires a GitLab CI ID token")
       }
       if (
         project.vcsProvider === "gitlab" &&
@@ -221,6 +233,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
     commitSha,
     branch,
     uploadId,
+    gitlabStatusCommitSha: statusCommitSha === commitSha ? undefined : statusCommitSha,
     baselineEligible,
     baseCommitSha,
     baseBranch,
@@ -268,7 +281,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
 
       if (hostConfig && ENABLE_VCS_STATUS) {
         try {
-          await updateGitLabCommitStatus(project.repoId, commitSha, "pending", {
+          await updateGitLabCommitStatus(project.repoId, statusCommitSha, "pending", {
             // Include the project key so multiple projects on one repo (monorepo) report
             // independent statuses on the same commit.
             name: gitlabStatusContext(project.key),
@@ -281,10 +294,10 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
           // Store only non-sensitive data; the worker resolves the service token by host at processing time
           gitlabCheckData = {
             projectId: project.repoId,
-            commitSha,
+            commitSha: statusCommitSha,
             gitlabHost,
           }
-          logChild.info(`Created GitLab commit status for ${project.repoUrl}#${commitSha}`)
+          logChild.info(`Created GitLab commit status for ${project.repoUrl}#${statusCommitSha}`)
         } catch (error) {
           logChild.error(error, `Failed to create GitLab commit status`)
           // Don't fail the upload if we can't create the commit status

@@ -130,6 +130,23 @@ describe("approveOrDeny GitLab commit status", () => {
     expect(res.json).toHaveBeenCalledWith({ success: true })
   })
 
+  it.each([
+    ["approved", "success"],
+    ["denied", "failed"],
+  ])("posts %s to the stored GitLab status commit", async (review, state) => {
+    const statusSha = "b".repeat(40)
+    mocks.queryBuilder.getOne.mockResolvedValue(makeTest({ gitlabStatusCommitSha: statusSha }))
+
+    await callApproveOrDeny(review)
+
+    expect(mocks.updateGitLabCommitStatus).toHaveBeenCalledWith(
+      42,
+      statusSha,
+      state,
+      expect.objectContaining({ host: GITLAB_HOST }),
+    )
+  })
+
   it("approving a previously denied build still posts success", async () => {
     mocks.queryBuilder.getOne.mockResolvedValue(makeTest({ status: "denied", vcsStatusId: 1 }))
     mocks.find.mockResolvedValue([{ diffRatio: 0.5 }])
