@@ -234,6 +234,49 @@ upgraded.
 See `docs/SCALE-TESTING.md` for an end-to-end multi-worker scale verification harness
 (`scripts/e2e-scale.mjs` + `docker-compose.scale.yml`).
 
+## API request metrics
+
+Scrape `GET /metrics` on each API pod's HTTP port (default `3001`), using the pod IP and
+port name `http` with a Kubernetes PodMonitor or equivalent pod discovery. The endpoint is
+always enabled and needs no database access. It sits outside the default public `/api` ingress
+prefix. Keep direct access to the API port restricted to trusted clients and monitoring.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `vizdiff_api_http_requests_total` | counter | Requests counted once when the response finishes or the connection closes early. |
+| `vizdiff_api_http_request_duration_seconds` | histogram | Time from arrival at the API through response completion or disconnect, in seconds. |
+
+Both metrics use `method`, `route`, and `status_class`. Routes use Express templates relative
+to `/api` (for example, `/projects/:id`). Requests without a matched template use `unmatched`.
+Labels never include query strings or request identifiers. Normal statuses are grouped into
+classes such as `2xx`, `4xx`, and `5xx`. A connection closed before the response finished uses
+`aborted`, which can include client cancellations. Scrapes, `/api/health`, and `/api/version`
+are excluded.
+
+For example, the share of non-client-error responses that succeeded or redirected over five
+minutes (a window with no qualifying requests produces no usable availability sample):
+
+```promql
+(sum(rate(vizdiff_api_http_requests_total{status_class=~"2xx|3xx"}[5m])) or vector(0))
+/
+sum(rate(vizdiff_api_http_requests_total{status_class=~"2xx|3xx|5xx"}[5m]))
+```
+
+Monitor `aborted` separately, or include it in the denominator if your SLO treats every
+disconnect as a failure. Filter to the intended deployment and traffic, for example by
+`namespace`, `method`, or `route`. For p95 by route on successful responses:
+
+```promql
+histogram_quantile(0.95,
+  sum by (le, route) (
+    rate(vizdiff_api_http_request_duration_seconds_bucket{status_class=~"2xx|3xx"}[5m])
+  )
+)
+```
+
+These metrics only see requests that reach Express. Use ingress metrics or an external probe
+to measure failures before the API receives a request.
+
 ## Worker metrics
 
 The worker serves Prometheus metrics at `GET /metrics` on the health port (`WORKER_HEALTH_PORT`,
