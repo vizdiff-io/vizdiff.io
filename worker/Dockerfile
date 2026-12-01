@@ -57,6 +57,8 @@ RUN yarn workspace worker build \
 
 # Final production image
 FROM base
+RUN apk add --no-cache tini
+
 # start.sh launches chromedriver on 4444; point the worker at it regardless of NODE_ENV so
 # self-hosted workers render without being forced to NODE_ENV=production (see environment.ts).
 ENV NODE_ENV=production \
@@ -83,5 +85,6 @@ RUN printf '#!/bin/sh\nchromedriver --port=4444 --whitelisted-ips="127.0.0.1" &\
 ARG VIZDIFF_VERSION=dev
 ENV VIZDIFF_VERSION=${VIZDIFF_VERSION}
 
-# Run the application
+# Reap orphaned Chromium and crashpad processes while forwarding shutdown to Node.
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["./start.sh"]
