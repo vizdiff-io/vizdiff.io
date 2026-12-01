@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => {
     getProjectByToken: vi.fn(),
     showProject: vi.fn(),
     showCommit: vi.fn(),
+    showPipeline: vi.fn(),
     editStatus: vi.fn(),
     s3Upload: vi.fn(),
     uploadDone: vi.fn().mockResolvedValue({}),
@@ -41,6 +42,7 @@ vi.mock("@gitbeaker/rest", () => ({
   Gitlab: class {
     Projects = { show: mocks.showProject }
     Commits = { show: mocks.showCommit, editStatus: mocks.editStatus }
+    Pipelines = { show: mocks.showPipeline }
   },
 }))
 vi.mock("../github", () => ({
@@ -83,6 +85,7 @@ function claims(overrides: JWTPayload = {}): JWTPayload {
     ref_type: "branch",
     ref_protected: false,
     pipeline_source: "merge_request_event",
+    pipeline_id: "91",
     ...overrides,
   }
 }
@@ -204,9 +207,8 @@ describe("storybook upload authentication boundary", () => {
 
   it("sends the verified status SHA to editStatus and the worker without changing build identity", async () => {
     const statusSha = "c".repeat(40)
-    mocks.showCommit
-      .mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, statusSha] })
-      .mockResolvedValueOnce({ id: sha })
+    mocks.showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, statusSha] })
+    mocks.showPipeline.mockResolvedValueOnce({ sha, ref: "refs/merge-requests/19/merge" })
 
     const res = await upload({ headers: { "x-vizdiff-status-commit-sha": statusSha } })
 

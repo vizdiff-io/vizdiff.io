@@ -126,6 +126,16 @@ export async function authorizeGitLabUpload(
     return commitSha
   }
 
+  const pipelineId = Number(c.pipeline_id)
+  if (
+    (typeof c.pipeline_id !== "string" && typeof c.pipeline_id !== "number") ||
+    !/^\d+$/.test(String(c.pipeline_id)) ||
+    !Number.isSafeInteger(pipelineId) ||
+    pipelineId < 1
+  ) {
+    throw new UploadAuthError("A status commit override requires a signed GitLab pipeline ID")
+  }
+
   const projectId = Number(c.project_id)
   let client
   let commit
@@ -147,20 +157,20 @@ export async function authorizeGitLabUpload(
     )
   }
 
-  // An ordinary detached MR pipeline can also run on a merge commit. Confirm GitLab's
-  // merge ref points at the signed commit before treating its parents as target and source.
-  let mergeCommit
+  // A detached MR can also run on a merge commit. Verify the signed pipeline's
+  // internal ref before treating the commit's parents as target and source.
+  let pipeline
   try {
-    mergeCommit = await client.Commits.show(projectId, `refs/merge-requests/${prNumber}/merge`)
+    pipeline = await client.Pipelines.show(projectId, pipelineId)
   } catch (error) {
     const cause = (error as { cause?: { response?: { status?: number } } } | null)?.cause
     if (cause?.response?.status === 404) {
-      throw new UploadAuthError("Signed commit is not the GitLab merge request's merged result")
+      throw new UploadAuthError("Signed GitLab pipeline was not found in the upload project")
     }
-    throw new UploadAuthError("Could not verify the GitLab merged-results ref", 502)
+    throw new UploadAuthError("Could not verify the GitLab merged-results pipeline", 502)
   }
-  if (mergeCommit?.id !== commitSha) {
-    throw new UploadAuthError("Signed commit is not the GitLab merge request's merged result")
+  if (pipeline?.sha !== commitSha || pipeline.ref !== `refs/merge-requests/${prNumber}/merge`) {
+    throw new UploadAuthError("Signed GitLab pipeline is not the merge request's merged result")
   }
 
   return statusCommitSha

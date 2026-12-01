@@ -115,7 +115,8 @@ In a GitLab CI upload job, build the optional curl arguments before the upload:
 script:
   - |
     set --
-    if [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-}" ]; then
+    if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = merged_result ] &&
+       [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-}" ]; then
       set -- --header "x-vizdiff-status-commit-sha: $CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"
     fi
     curl --fail-with-body "$@" \
@@ -130,9 +131,9 @@ script:
 ```
 
 The override requires a GitLab CI ID token from an MR pipeline. VizDiff uses its service token to
-check that the signed commit is the MR's current merged result and that the requested SHA is a
-parent other than the first parent. If the merge ref has advanced, a new pipeline can retry the
-upload. A status SHA equal to the signed commit needs no lookup.
+check the signed pipeline ID and commit against the merge request's merged-results pipeline
+and verify that the requested SHA is a parent other than the first parent. A status SHA equal to
+the signed commit needs no lookup.
 
 ## Step 3: Sign In and Create a Project
 

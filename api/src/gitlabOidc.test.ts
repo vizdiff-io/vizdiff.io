@@ -3,9 +3,17 @@ import { describe, it, expect, vi } from "vitest"
 
 import { verifyGitLabIdToken, authorizeGitLabUpload, parseAutoCreate } from "./gitlabOidc"
 
-const { showCommit, getGitLabClient } = vi.hoisted(() => {
+const { showCommit, showPipeline, getGitLabClient } = vi.hoisted(() => {
   const showCommit = vi.fn()
-  return { showCommit, getGitLabClient: vi.fn(() => ({ Commits: { show: showCommit } })) }
+  const showPipeline = vi.fn()
+  return {
+    showCommit,
+    showPipeline,
+    getGitLabClient: vi.fn(() => ({
+      Commits: { show: showCommit },
+      Pipelines: { show: showPipeline },
+    })),
+  }
 })
 vi.mock("./gitlab", () => ({ getGitLabClient }))
 
@@ -18,6 +26,7 @@ const claims = {
   sha,
   ref_protected: "false",
   pipeline_source: "merge_request_event",
+  pipeline_id: "19",
 }
 const upload = {
   commitSha: sha,
@@ -89,7 +98,7 @@ describe("GitLab upload trust", () => {
         .sign(privateKey)
       return await verifyGitLabIdToken(token, "https://vizdiff.example.com", publicKey)
     }
-    for (const key of Object.keys(claims)) {
+    for (const key of Object.keys(claims).filter((key) => key !== "pipeline_id")) {
       const copy: Record<string, unknown> = { ...claims }
       delete copy[key]
       await expect(verify(copy)).rejects.toThrow()
@@ -151,50 +160,65 @@ describe("GitLab upload trust", () => {
     const target = "c".repeat(40)
     const source = "d".repeat(40)
 
-    function mockCommits(mergeRefSha = sha) {
+    function mockCommitAndPipeline(ref = "refs/merge-requests/7/merge", pipelineSha = sha) {
       showCommit.mockReset()
       showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [target, source] })
-      showCommit.mockResolvedValueOnce({ id: mergeRefSha })
+      showPipeline.mockReset().mockResolvedValue({ sha: pipelineSha, ref })
     }
 
     it("accepts the source parent of the verified merged-results commit", async () => {
-      mockCommits()
+      mockCommitAndPipeline()
       await expect(
         authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
       ).resolves.toBe(source)
       expect(getGitLabClient).toHaveBeenCalledWith("https://gitlab.com")
-      expect(showCommit.mock.calls).toEqual([
-        [42, sha],
-        [42, "refs/merge-requests/7/merge"],
-      ])
+      expect(showCommit).toHaveBeenCalledExactlyOnceWith(42, sha)
+      expect(showPipeline).toHaveBeenCalledExactlyOnceWith(42, 19)
     })
 
     it.each([target, "e".repeat(40), ""])(
       "rejects invalid status SHA %j",
       async (statusCommitSha) => {
-        mockCommits()
+        mockCommitAndPipeline()
         await expect(
           authorizeGitLabUpload(claims, { ...upload, statusCommitSha }),
         ).rejects.toMatchObject({ status: 403 })
       },
     )
 
-    it("does not treat the parents of an ordinary detached MR commit as source heads", async () => {
-      mockCommits("e".repeat(40))
+    it.each([
+      ["refs/merge-requests/7/head", sha],
+      ["refs/merge-requests/8/merge", sha],
+      ["refs/merge-requests/7/merge", "e".repeat(40)],
+    ])("rejects pipeline ref %s with SHA %s when it does not match", async (ref, pipelineSha) => {
+      mockCommitAndPipeline(ref, pipelineSha)
       await expect(
         authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
       ).rejects.toMatchObject({ status: 403 })
     })
 
-    it("rejects a detached MR with no merge ref", async () => {
+    it("rejects a missing signed pipeline ID before using GitLab credentials", async () => {
       showCommit.mockReset()
-      showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [target, source] })
-      showCommit.mockRejectedValueOnce(
-        new Error("Not found", { cause: { response: { status: 404 } } }),
+      await expect(
+        authorizeGitLabUpload(
+          { ...claims, pipeline_id: undefined },
+          { ...upload, statusCommitSha: source },
+        ),
+      ).rejects.toMatchObject({ status: 403 })
+      expect(showCommit).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [404, 403],
+      [503, 502],
+    ])("fails closed on pipeline API %s", async (apiStatus, status) => {
+      mockCommitAndPipeline()
+      showPipeline.mockRejectedValueOnce(
+        new Error("GitLab API error", { cause: { response: { status: apiStatus } } }),
       )
       await expect(
         authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),
-      ).rejects.toMatchObject({ status: 403 })
+      ).rejects.toMatchObject({ status })
     })
 
     it("accepts the signed commit for an MR without a lookup", async () => {
