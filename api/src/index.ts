@@ -20,8 +20,16 @@ import * as Upload from "./endpoints/upload"
 import * as User from "./endpoints/user"
 import * as Version from "./endpoints/version"
 import * as Webhooks from "./endpoints/webhooks"
-import { APP_URL, GITHUB_ENABLED, IS_PRODUCTION, IS_TEST, PORT } from "./environment"
+import {
+  API_METRICS_PORT,
+  APP_URL,
+  GITHUB_ENABLED,
+  IS_PRODUCTION,
+  IS_TEST,
+  PORT,
+} from "./environment"
 import { log } from "./log"
+import { createApiMetricsServer, observeApiRequest } from "./metrics"
 import type { DefaultRequest, DefaultResponse } from "./types"
 
 const startTime = new Date().getTime()
@@ -62,6 +70,7 @@ app.use((req: DefaultRequest, _res: DefaultResponse, next: Express.NextFunction)
   req.realIp = req.ip
   next()
 })
+app.use("/api", observeApiRequest)
 app.use(httpLogger)
 
 app.use(cookieParser())
@@ -166,6 +175,9 @@ const server = app.listen(PORT, () => {
   const portStr = typeof address === "string" ? address : address.port
   log.info(`Server is running at http://127.0.0.1:${portStr}`)
 })
+
+export const metricsServer = createApiMetricsServer().listen(API_METRICS_PORT)
+server.once("close", () => metricsServer.close())
 
 function handleUncaught(err: unknown, type: string) {
   log.fatal(err, `Uncaught ${type}`)

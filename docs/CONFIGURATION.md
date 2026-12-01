@@ -234,6 +234,47 @@ upgraded.
 See `docs/SCALE-TESTING.md` for an end-to-end multi-worker scale verification harness
 (`scripts/e2e-scale.mjs` + `docker-compose.scale.yml`).
 
+## API metrics
+
+The API exposes unauthenticated Prometheus text at `GET /metrics` on a separate listener.
+`API_METRICS_PORT` defaults to `9464`. In Helm, `metrics.port` sets the listener and pod
+port, named `metrics`, and the API pod annotations advertise the scrape path and port.
+Override the annotations with `metrics.podAnnotations`. Scrape each API pod directly. The API
+Service and ingress only route to the application port, and the application port returns 404
+for `/metrics`.
+
+Each series carries `service_name` from `SERVICE_NAME` (Helm `metrics.serviceName`, default
+`vizdiff`). API series carry `version` from the image's `VIZDIFF_VERSION` (default `dev`);
+prom-client's built-in Node version metric retains its Node.js version label.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `http_server_request_duration_seconds` | histogram | End-to-end API request duration with prom-client's default buckets (5 ms–10 s). Labels are `method`, `route`, and `code`. |
+| `service_build_info` | gauge | Always `1`, with the service and release version labels. |
+| `vizdiff_api_uploads_total` | counter | Matched Storybook POSTs by `outcome`: `accepted` for 2xx, `auth_rejected` for 401/403, `invalid` for other 4xx, and `error` for server errors or early disconnects. |
+| `vizdiff_api_gitlab_status_posts_total` | counter | Status posting attempts from the API by `outcome` (`ok` or `error`). Worker status posts are outside this counter. |
+| `vizdiff_api_db_errors_total` | counter | PostgreSQL connection checkout, query, and idle pool errors observed by the API. |
+
+Node.js runtime metrics use the `vizdiff_api_` prefix. HTTP route labels are matched Express
+patterns such as `/api/projects/:id`, or `unmatched`. They never contain raw URLs, IDs, or query
+strings. The code is the response status, or synthetic `499` for an early disconnect.
+The metrics listener is outside the HTTP histogram. Filter out health probes when computing a
+user-facing SLO. The histogram only measures requests that reach Express, so use ingress
+telemetry or an external probe for failures that occur before the API. Keep `route="unmatched"`
+in aggregate API availability queries so they include failures before Express matches a route.
+
+For example, to calculate p95 latency by route for successful or redirected API responses:
+
+```promql
+histogram_quantile(0.95,
+  sum by (le, route) (
+    rate(http_server_request_duration_seconds_bucket{
+      service_name="vizdiff", code=~"[23]..", route!~"/api/(health|version)"
+    }[5m])
+  )
+)
+```
+
 ## Worker metrics
 
 The worker serves Prometheus metrics at `GET /metrics` on the health port (`WORKER_HEALTH_PORT`,

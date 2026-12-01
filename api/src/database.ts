@@ -1,5 +1,6 @@
 import "reflect-metadata" // For TypeORM
 import * as path from "path"
+import pg from "pg"
 import {
   Project,
   ScreenshotTest,
@@ -10,11 +11,11 @@ import {
   defineRelationships,
   GitHubInstallation,
 } from "shared"
-import { DataSource } from "typeorm"
+import { AdvancedConsoleLogger, DataSource, type QueryRunner } from "typeorm"
 import { fileURLToPath } from "url"
 
+import { DatabasePool } from "./databasePool"
 import {
-  IS_PRODUCTION,
   IS_TEST,
   POSTGRES_DATABASE,
   POSTGRES_HOST,
@@ -23,6 +24,7 @@ import {
   POSTGRES_USER,
 } from "./environment"
 import { log } from "./log"
+import { recordDbError } from "./metrics"
 
 // Absolute path to the compiled migrations, anchored to the api workspace root rather than the
 // process CWD. esbuild emits the bundle at dist/index.mjs and the migrations at dist/migrations/*.js
@@ -34,14 +36,31 @@ import { log } from "./log"
 const apiWorkspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const migrationsGlob = path.join(apiWorkspaceRoot, "dist", "migrations", "*.js")
 
+class InstrumentedDatabaseLogger extends AdvancedConsoleLogger {
+  override logQueryError(
+    error: string,
+    query: string,
+    parameters?: unknown[],
+    queryRunner?: QueryRunner,
+  ): void {
+    recordDbError()
+    super.logQueryError(error, query, parameters, queryRunner)
+  }
+}
+
 const database = new DataSource({
   type: "postgres",
+  driver: { ...pg, Pool: DatabasePool },
   host: POSTGRES_HOST,
   port: POSTGRES_PORT,
   username: POSTGRES_USER,
   password: POSTGRES_PASS,
   database: POSTGRES_DATABASE,
-  logger: IS_PRODUCTION ? undefined : "formatted-console",
+  logger: new InstrumentedDatabaseLogger(!IS_TEST),
+  poolErrorHandler: (error: unknown) => {
+    recordDbError()
+    log.warn(error, "Database connection pool error")
+  },
   // The API is the sole schema owner. In tests we synchronize to spin up a throwaway schema; in
   // all other environments the schema evolves exclusively through migrations, so self-hosted
   // databases upgrade predictably across releases (no silent `synchronize` drift).

@@ -2,9 +2,11 @@ import { Gitlab } from "@gitbeaker/rest"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 import { getGitLabClient, getGitLabHostConfig, updateGitLabCommitStatus } from "./gitlab"
+import { recordGitLabStatusPost } from "./metrics"
 
 // Mock external dependencies before importing the module under test.
 vi.mock("@gitbeaker/rest")
+vi.mock("./metrics", () => ({ recordGitLabStatusPost: vi.fn() }))
 vi.mock("./environment", () => ({
   GITLAB_HOST: "https://gitlab.com",
   IS_TEST: true,
@@ -84,6 +86,7 @@ describe("gitlab (api) service-token resolution", () => {
         "success",
         expect.objectContaining({ name: "vizdiff/visual-tests" }),
       )
+      expect(recordGitLabStatusPost).toHaveBeenCalledExactlyOnceWith("ok")
     })
 
     it("propagates API errors", async () => {
@@ -96,6 +99,7 @@ describe("gitlab (api) service-token resolution", () => {
           host: "https://gitlab.com",
         }),
       ).rejects.toThrow("API error")
+      expect(recordGitLabStatusPost).toHaveBeenCalledExactlyOnceWith("error")
     })
   })
 })
