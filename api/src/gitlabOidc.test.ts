@@ -4,14 +4,14 @@ import { describe, it, expect, vi } from "vitest"
 import { verifyGitLabIdToken, authorizeGitLabUpload, parseAutoCreate } from "./gitlabOidc"
 
 const { showCommit, showPipeline, getGitLabClient } = vi.hoisted(() => {
-  const showCommit = vi.fn()
-  const showPipeline = vi.fn()
+  const commitsShow = vi.fn()
+  const pipelinesShow = vi.fn()
   return {
-    showCommit,
-    showPipeline,
+    showCommit: commitsShow,
+    showPipeline: pipelinesShow,
     getGitLabClient: vi.fn(() => ({
-      Commits: { show: showCommit },
-      Pipelines: { show: showPipeline },
+      Commits: { show: commitsShow },
+      Pipelines: { show: pipelinesShow },
     })),
   }
 })
@@ -98,7 +98,7 @@ describe("GitLab upload trust", () => {
         .sign(privateKey)
       return await verifyGitLabIdToken(token, "https://vizdiff.example.com", publicKey)
     }
-    for (const key of Object.keys(claims).filter((key) => key !== "pipeline_id")) {
+    for (const key of Object.keys(claims).filter((claim) => claim !== "pipeline_id")) {
       const copy: Record<string, unknown> = { ...claims }
       delete copy[key]
       await expect(verify(copy)).rejects.toThrow()

@@ -120,7 +120,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
         throw new UploadAuthError("Invalid GitLab CI ID token", 401)
       }
       const repoPath = String(claims.project_path)
-      if (statusCommitHeader !== undefined && !owners.has(repoPath)) {
+      if (statusCommitHeader != undefined && !owners.has(repoPath)) {
         throw new UploadAuthError("Repository is not configured in GITLAB_OIDC_AUTO_CREATE")
       }
       baselineEligible = isProtectedBranchUpload(claims)
@@ -144,7 +144,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
       if (!project) {
         throw new UploadAuthError("Invalid token", 401)
       }
-      if (statusCommitHeader !== undefined) {
+      if (statusCommitHeader != undefined) {
         throw new UploadAuthError("A status commit override requires a GitLab CI ID token")
       }
       if (

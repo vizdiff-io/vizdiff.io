@@ -113,7 +113,7 @@ export async function authorizeGitLabUpload(
   }
 
   const { commitSha, statusCommitSha, prNumber } = upload
-  if (statusCommitSha === undefined) {
+  if (statusCommitSha == undefined) {
     return commitSha
   }
   if (c.pipeline_source !== "merge_request_event") {
@@ -145,7 +145,7 @@ export async function authorizeGitLabUpload(
   } catch {
     throw new UploadAuthError("Could not verify status commit against GitLab", 502)
   }
-  if (commit?.id !== commitSha || !Array.isArray(commit.parent_ids)) {
+  if (commit.id !== commitSha || !Array.isArray(commit.parent_ids)) {
     throw new UploadAuthError("Invalid commit response from GitLab", 502)
   }
   if (
@@ -169,7 +169,7 @@ export async function authorizeGitLabUpload(
     }
     throw new UploadAuthError("Could not verify the GitLab merged-results pipeline", 502)
   }
-  if (pipeline?.sha !== commitSha || pipeline.ref !== `refs/merge-requests/${prNumber}/merge`) {
+  if (pipeline.sha !== commitSha || pipeline.ref !== `refs/merge-requests/${prNumber}/merge`) {
     throw new UploadAuthError("Signed GitLab pipeline is not the merge request's merged result")
   }
 
