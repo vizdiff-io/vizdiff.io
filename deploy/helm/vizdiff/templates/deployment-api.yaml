@@ -17,9 +17,8 @@ spec:
         {{- if .Values.secrets.create }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         {{- end }}
-        {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
+        {{- $metricsAnnotations := dict "prometheus.io/scrape" "true" "prometheus.io/port" (.Values.metrics.port | toString) "prometheus.io/path" "/metrics" }}
+        {{- toYaml (mergeOverwrite (dict) .Values.podAnnotations $metricsAnnotations .Values.metrics.podAnnotations) | nindent 8 }}
       labels:
         {{- include "vizdiff.componentLabels" (dict "ctx" . "component" "api") | nindent 8 }}
     spec:
@@ -35,6 +34,8 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.service.api.port }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
           envFrom:
             - configMapRef:
                 name: {{ include "vizdiff.fullname" . }}-env
@@ -48,6 +49,10 @@ spec:
           env:
             - name: PORT
               value: {{ .Values.service.api.port | quote }}
+            - name: API_METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            - name: SERVICE_NAME
+              value: {{ .Values.metrics.serviceName | quote }}
           # The api runs TypeORM migrations on boot (migrationsRun:true), so it
           # is the schema owner. Generous startup probe lets migrations finish.
           startupProbe:

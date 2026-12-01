@@ -3,9 +3,14 @@ import { EventEmitter, once } from "node:events"
 import request from "supertest"
 import { expect, it } from "vitest"
 
-import { exposeApiMetrics, observeApiRequest } from "./metrics"
+import {
+  createApiMetricsServer,
+  observeApiRequest,
+  recordDbError,
+  recordGitLabStatusPost,
+} from "./metrics"
 
-it("distinguishes failed responses from disconnects and excludes probes", async () => {
+it("serves standard HTTP, identity, runtime, and domain metrics", async () => {
   const app = express()
   const router = express.Router()
   const events = new EventEmitter()
@@ -23,10 +28,13 @@ it("distinguishes failed responses from disconnects and excludes probes", async 
     res.destroy()
   })
   app.use("/api", observeApiRequest, router)
-  app.get("/metrics", exposeApiMetrics)
+  router.post("/upload/storybook", (req, res) => {
+    res.sendStatus(Number(req.query.code))
+  })
 
   const server = app.listen(0, "127.0.0.1")
-  await once(server, "listening")
+  const metricsServer = createApiMetricsServer().listen(0, "127.0.0.1")
+  await Promise.all([once(server, "listening"), once(metricsServer, "listening")])
   try {
     await request(server).get("/api/health").expect(503)
     await request(server).get("/api/version").expect(200)
@@ -36,16 +44,48 @@ it("distinguishes failed responses from disconnects and excludes probes", async 
     await expect(request(server).get("/api/stream")).rejects.toThrow("socket hang up")
     await disconnected
 
-    const scrape = await request(server).get("/metrics").expect(200)
+    for (const code of [200, 400, 401, 403, 503]) {
+      await request(server).post(`/api/upload/storybook?code=${code}`).expect(code)
+    }
+    recordDbError()
+    recordGitLabStatusPost("ok")
+    recordGitLabStatusPost("error")
+
+    const scrape = await request(metricsServer).get("/metrics").expect(200)
+    expect(scrape.text).toMatch(
+      /http_server_request_duration_seconds_bucket\{le="0.005",[^}]+,method="GET",route="\/api\/unavailable",code="503"\}/,
+    )
+    expect(scrape.text).toMatch(
+      /http_server_request_duration_seconds_count\{[^}]+,method="GET",route="\/api\/stream",code="499"\} 1/,
+    )
+    const identity = `service_name="${process.env.SERVICE_NAME ?? "vizdiff"}",version="${process.env.VIZDIFF_VERSION ?? "dev"}"`
+    expect(scrape.text).toContain(`service_build_info{${identity}} 1`)
+    const samples = scrape.text.split("\n").filter((line) => line && !line.startsWith("#"))
+    expect(samples.filter((line) => !line.includes("service_name="))).toEqual([])
+    expect(scrape.text).toContain(`vizdiff_api_process_start_time_seconds{${identity}}`)
+    expect(scrape.text).toContain(`vizdiff_api_db_errors_total{${identity}} 1`)
     expect(scrape.text).toContain(
-      'vizdiff_api_http_requests_total{method="GET",route="/unavailable",status_class="5xx"} 1',
+      `vizdiff_api_gitlab_status_posts_total{outcome="ok",${identity}} 1`,
     )
     expect(scrape.text).toContain(
-      'vizdiff_api_http_requests_total{method="GET",route="/stream",status_class="aborted"} 1',
+      `vizdiff_api_gitlab_status_posts_total{outcome="error",${identity}} 1`,
     )
-    expect(scrape.text).not.toMatch(/route="\/(?:health|version)"/)
+    for (const [outcome, count] of [
+      ["accepted", 1],
+      ["invalid", 1],
+      ["auth_rejected", 2],
+      ["error", 1],
+    ]) {
+      expect(scrape.text).toContain(
+        `vizdiff_api_uploads_total{outcome="${outcome}",${identity}} ${count}`,
+      )
+    }
   } finally {
     server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    metricsServer.closeAllConnections()
+    await Promise.all([
+      new Promise<void>((resolve) => server.close(() => resolve())),
+      new Promise<void>((resolve) => metricsServer.close(() => resolve())),
+    ])
   }
 })

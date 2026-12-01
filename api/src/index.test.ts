@@ -2,7 +2,7 @@ import request from "supertest"
 import { expect, describe, it, afterAll } from "vitest"
 
 import { Database } from "./database"
-import server from "./index"
+import server, { metricsServer } from "./index"
 
 describe("app", () => {
   it("should have a correctly configured test environment", () => {
@@ -20,18 +20,16 @@ describe("app", () => {
     await request(server).get("/api/projects/private-123?token=secret")
     await request(server).get("/api/projects/private-456?token=secret")
     await request(server).get("/api/unknown-private-path")
-    await request(server).get("/metrics").expect(200)
+    await request(server).get("/metrics").expect(404)
+    await request(metricsServer).get("/metrics").expect(200)
 
-    const scrape = await request(server).get("/metrics").expect(200)
+    const scrape = await request(metricsServer).get("/metrics").expect(200)
     expect(scrape.headers["content-type"]).toMatch(/^text\/plain/)
-    expect(scrape.text).toContain(
-      'vizdiff_api_http_requests_total{method="GET",route="/projects/:id",status_class="4xx"} 2',
+    expect(scrape.text).toMatch(
+      /http_server_request_duration_seconds_count\{[^}]+,method="GET",route="\/api\/projects\/:id",code="401"\} 2/,
     )
-    expect(scrape.text).toContain(
-      'vizdiff_api_http_request_duration_seconds_count{method="GET",route="/projects/:id",status_class="4xx"} 2',
-    )
-    expect(scrape.text).toContain(
-      'vizdiff_api_http_requests_total{method="GET",route="unmatched",status_class="4xx"} 1',
+    expect(scrape.text).toMatch(
+      /http_server_request_duration_seconds_count\{[^}]+,method="GET",route="unmatched",code="404"\} 1/,
     )
     expect(scrape.text).not.toMatch(/private-|secret|route="\/metrics"/)
   })

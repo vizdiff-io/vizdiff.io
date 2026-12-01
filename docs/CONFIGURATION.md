@@ -234,48 +234,45 @@ upgraded.
 See `docs/SCALE-TESTING.md` for an end-to-end multi-worker scale verification harness
 (`scripts/e2e-scale.mjs` + `docker-compose.scale.yml`).
 
-## API request metrics
+## API metrics
 
-Scrape `GET /metrics` on each API pod's HTTP port (default `3001`), using the pod IP and
-port name `http` with a Kubernetes PodMonitor or equivalent pod discovery. The endpoint is
-always enabled and needs no database access. It sits outside the default public `/api` ingress
-prefix. Keep direct access to the API port restricted to trusted clients and monitoring.
+The API exposes unauthenticated Prometheus text at `GET /metrics` on a separate listener.
+`API_METRICS_PORT` defaults to `9464`. In Helm, `metrics.port` sets the listener and pod
+port, named `metrics`, and the API pod annotations advertise the scrape path and port.
+Override the annotations with `metrics.podAnnotations`. Scrape each API pod directly. The API
+Service and ingress only route to the application port, and the application port returns 404
+for `/metrics`.
+
+Each series carries `service_name` from `SERVICE_NAME` (Helm `metrics.serviceName`, default
+`vizdiff`). API series carry `version` from the image's `VIZDIFF_VERSION` (default `dev`);
+prom-client's built-in Node version metric retains its Node.js version label.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
-| `vizdiff_api_http_requests_total` | counter | Requests counted once when the response finishes or the connection closes early. |
-| `vizdiff_api_http_request_duration_seconds` | histogram | Time from arrival at the API through response completion or disconnect, in seconds. |
+| `http_server_request_duration_seconds` | histogram | End-to-end API request duration with prom-client's default buckets (5 ms–10 s). Labels are `method`, `route`, and `code`. |
+| `service_build_info` | gauge | Always `1`, with the service and release version labels. |
+| `vizdiff_api_uploads_total` | counter | Matched Storybook POSTs by `outcome`: `accepted` for 2xx, `auth_rejected` for 401/403, `invalid` for other 4xx, and `error` for server errors or early disconnects. |
+| `vizdiff_api_gitlab_status_posts_total` | counter | Status posting attempts from the API by `outcome` (`ok` or `error`). Worker status posts are outside this counter. |
+| `vizdiff_api_db_errors_total` | counter | Query, connection pool, and startup database errors observed by the API. |
 
-Both metrics use `method`, `route`, and `status_class`. Routes use Express templates relative
-to `/api` (for example, `/projects/:id`). Requests without a matched template use `unmatched`.
-Labels never include query strings or request identifiers. Normal statuses are grouped into
-classes such as `2xx`, `4xx`, and `5xx`. A connection closed before the response finished uses
-`aborted`, which can include client cancellations. Scrapes, `/api/health`, and `/api/version`
-are excluded.
+Node.js runtime metrics use the `vizdiff_api_` prefix. HTTP route labels are matched Express
+patterns such as `/api/projects/:id`, or `unmatched`. They never contain raw URLs, IDs, or query
+strings. The code is the response status, or synthetic `499` for an early disconnect.
+The metrics listener is outside the HTTP histogram. Filter out health probes when computing a
+user-facing SLO. The histogram only measures requests that reach Express, so use ingress
+telemetry or an external probe for failures that occur before the API.
 
-For example, the share of non-client-error responses that succeeded or redirected over five
-minutes (a window with no qualifying requests produces no usable availability sample):
-
-```promql
-(sum(rate(vizdiff_api_http_requests_total{status_class=~"2xx|3xx"}[5m])) or vector(0))
-/
-sum(rate(vizdiff_api_http_requests_total{status_class=~"2xx|3xx|5xx"}[5m]))
-```
-
-Monitor `aborted` separately, or include it in the denominator if your SLO treats every
-disconnect as a failure. Filter to the intended deployment and traffic, for example by
-`namespace`, `method`, or `route`. For p95 by route on successful responses:
+For example, to calculate p95 latency by route for successful or redirected API responses:
 
 ```promql
 histogram_quantile(0.95,
   sum by (le, route) (
-    rate(vizdiff_api_http_request_duration_seconds_bucket{status_class=~"2xx|3xx"}[5m])
+    rate(http_server_request_duration_seconds_bucket{
+      service_name="vizdiff", code=~"[23]..", route!~"/api/(health|version)"
+    }[5m])
   )
 )
 ```
-
-These metrics only see requests that reach Express. Use ingress metrics or an external probe
-to measure failures before the API receives a request.
 
 ## Worker metrics
 

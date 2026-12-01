@@ -5,6 +5,7 @@ import { Agent, fetch } from "undici"
 
 import { GITLAB_HOST } from "./environment"
 import { log } from "./log"
+import { recordGitLabStatusPost } from "./metrics"
 
 /**
  * Parsed GitLab host configuration (service tokens, TLS, webhook secrets). Parsed once from the
@@ -141,19 +142,20 @@ export async function updateGitLabCommitStatus(
     host?: string
   },
 ): Promise<void> {
-  const client = getGitLabClient(options.host ?? GITLAB_HOST)
-
   try {
+    const client = getGitLabClient(options.host ?? GITLAB_HOST)
     await client.Commits.editStatus(projectId, commitSha, state, {
       name: options.name,
       targetUrl: options.targetUrl,
       description: options.description,
     })
+    recordGitLabStatusPost("ok")
 
     log.debug(
       `Updated GitLab commit status for project ${projectId}, commit ${commitSha}: ${state}`,
     )
   } catch (error) {
+    recordGitLabStatusPost("error")
     log.error(
       error,
       `Failed to update GitLab commit status for project ${projectId}, commit ${commitSha}`,

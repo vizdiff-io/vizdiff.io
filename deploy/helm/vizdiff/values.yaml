@@ -155,6 +155,12 @@ service:
     type: ClusterIP
     port: 80
 
+# API Prometheus listener. The pod port is intentionally omitted from the API Service and ingress.
+metrics:
+  port: 9464
+  serviceName: vizdiff
+  podAnnotations: {}
+
 ingress:
   enabled: true
   className: "nginx"
@@ -316,6 +322,6 @@ affinity: {}
 #   prometheus.io/port: "3003"
 #   prometheus.io/path: "/metrics"
 # Note these annotations are chart-global, so a scraper matching them will also probe the api and
-# frontend pods (which do not listen on 3003); most annotation scrapers tolerate that, but a
+# frontend pods unless overridden. The API metrics annotations override the global port; a
 # label-selector-based scrape config targeting app.kubernetes.io/component=worker is cleaner.
 podAnnotations: {}

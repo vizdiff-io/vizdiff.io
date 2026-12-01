@@ -28,6 +28,7 @@ export const ENABLE_VCS_STATUS =
     : IS_PRODUCTION || IS_STAGING
 
 export const PORT = parseInt(process.env.PORT ?? "") || (IS_TEST ? 3002 : 3001)
+export const API_METRICS_PORT = Number(process.env.API_METRICS_PORT ?? (IS_TEST ? 0 : 9464))
 
 // ---------------------------------------------------------------------------
 // Authentication (pluggable AuthProvider)
