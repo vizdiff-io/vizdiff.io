@@ -130,7 +130,8 @@ script:
       "$VIZDIFF_API_URL/api/upload/storybook?key=components"
 ```
 
-The override requires a GitLab CI ID token from an MR pipeline. VizDiff uses its service token to
+The override supports merged-results pipelines in the same project as the MR source branch.
+For cross-project MRs, omit the header. VizDiff uses its service token to
 check the signed pipeline ID and commit against the merge request's merged-results pipeline
 and verify that the requested SHA is a parent other than the first parent. A status SHA equal to
 the signed commit needs no lookup.
