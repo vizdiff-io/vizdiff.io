@@ -101,6 +101,41 @@ Do not relabel a merged-result pipeline's synthetic commit as the source commit:
 must match the signed token. Tokens from other issuers, forks outside the allow-list, expired
 tokens and mismatched audiences are rejected. Never print the ID token or put it in a URL.
 
+### Post merged-results status to the source commit
+
+For GitLab merged-results pipelines, optionally send
+`x-vizdiff-status-commit-sha: $CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` when the variable is non-empty.
+Keep `x-vizdiff-commit-sha` set to `CI_COMMIT_SHA`. This changes where GitLab receives the VizDiff
+status while preserving the uploaded build commit and its baseline. Without the header, the
+status still goes to the upload commit.
+
+In a GitLab CI upload job, build the optional curl arguments before the upload:
+
+```yaml
+script:
+  - |
+    set --
+    if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = merged_result ] &&
+       [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-}" ]; then
+      set -- --header "x-vizdiff-status-commit-sha: $CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"
+    fi
+    curl --fail-with-body "$@" \
+      --header "Authorization: Bearer $VIZDIFF_ID_TOKEN" \
+      --header "x-vizdiff-commit-sha: $CI_COMMIT_SHA" \
+      --header "x-vizdiff-branch: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" \
+      --header "x-vizdiff-pr-number: $CI_MERGE_REQUEST_IID" \
+      --header "x-vizdiff-base-commit-sha: $CI_MERGE_REQUEST_DIFF_BASE_SHA" \
+      --header "x-vizdiff-base-branch: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME" \
+      --data-binary @storybook.tar.gz \
+      "$VIZDIFF_API_URL/api/upload/storybook?key=components"
+```
+
+The override supports merged-results pipelines in the same project as the MR source branch.
+For cross-project MRs, omit the header. VizDiff uses its service token to
+check the signed pipeline ID and commit against the merge request's merged-results pipeline
+and verify that the requested SHA is a parent other than the first parent. A status SHA equal to
+the signed commit needs no lookup.
+
 ## Step 3: Sign In and Create a Project
 
 1. Visit your VizDiff instance and click **Sign in** (you'll authenticate with the identity

@@ -5,6 +5,7 @@ import { Database } from "./database"
 export type CreateScreenshotTestData = {
   project: Project
   commitSha: string
+  gitlabStatusCommitSha?: string
   branch: string
   uploadId: string
   baseCommitSha?: string
@@ -37,6 +38,7 @@ function isBuildNumberConflict(error: unknown): boolean {
 export async function createScreenshotTest({
   project,
   commitSha,
+  gitlabStatusCommitSha,
   branch,
   uploadId,
   baseCommitSha,
@@ -70,6 +72,7 @@ export async function createScreenshotTest({
         screenshotTest.project = project
         screenshotTest.buildNumber = buildNumber
         screenshotTest.commitSha = commitSha
+        screenshotTest.gitlabStatusCommitSha = gitlabStatusCommitSha ?? null
         screenshotTest.branch = branch
         screenshotTest.baseCommitSha = baseCommitSha ?? null
         screenshotTest.baseBranch = baseBranch ?? null

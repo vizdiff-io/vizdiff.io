@@ -134,7 +134,8 @@ export const approveOrDeny: RequestHandler = async (req, res) => {
             const state = status === "approved" ? "success" : "failed"
             const changeCount = testResults.filter((r) => r.diffRatio && r.diffRatio > 0).length
 
-            await updateGitLabCommitStatus(test.project.repoId, test.commitSha, state, {
+            const statusCommitSha = test.gitlabStatusCommitSha ?? test.commitSha
+            await updateGitLabCommitStatus(test.project.repoId, statusCommitSha, state, {
               name: gitlabStatusContext(test.project.key),
               targetUrl: `${APP_URL}/build?id=${test.id}`,
               description:
@@ -149,7 +150,7 @@ export const approveOrDeny: RequestHandler = async (req, res) => {
                 approvingUserId: user.id,
                 testId: test.id,
                 projectId: test.project.repoId,
-                commitSha: test.commitSha,
+                commitSha: statusCommitSha,
                 status,
                 state,
               },

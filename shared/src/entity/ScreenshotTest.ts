@@ -46,6 +46,9 @@ export class ScreenshotTest {
   @Column({ name: "commit_sha", type: "text", nullable: false, update: false })
   commitSha!: string
 
+  @Column({ name: "gitlab_status_commit_sha", type: "text", nullable: true, update: false })
+  gitlabStatusCommitSha!: string | null
+
   @Column({ type: "text", nullable: false })
   branch!: string
 
