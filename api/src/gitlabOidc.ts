@@ -135,7 +135,7 @@ export async function authorizeGitLabUpload(
   } catch {
     throw new UploadAuthError("Could not verify status commit against GitLab", 502)
   }
-  if (commit.id !== commitSha || !Array.isArray(commit.parent_ids)) {
+  if (commit?.id !== commitSha || !Array.isArray(commit.parent_ids)) {
     throw new UploadAuthError("Invalid commit response from GitLab", 502)
   }
   if (
@@ -159,7 +159,7 @@ export async function authorizeGitLabUpload(
     }
     throw new UploadAuthError("Could not verify the GitLab merged-results ref", 502)
   }
-  if (mergeCommit.id !== commitSha) {
+  if (mergeCommit?.id !== commitSha) {
     throw new UploadAuthError("Signed commit is not the GitLab merge request's merged result")
   }
 

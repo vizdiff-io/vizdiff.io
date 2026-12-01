@@ -238,6 +238,19 @@ describe("storybook upload authentication boundary", () => {
     )
   })
 
+  it("rejects a status override for an unlisted repository before using GitLab credentials", async () => {
+    mocks.verify.mockResolvedValueOnce(claims({ project_path: "other/site" }))
+    const res = await upload({ headers: { "x-vizdiff-status-commit-sha": "c".repeat(40) } })
+
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(res.json).toHaveBeenCalledWith({
+      error: "Repository is not configured in GITLAB_OIDC_AUTO_CREATE",
+    })
+    expect(mocks.showCommit).not.toHaveBeenCalled()
+    expect(mocks.resolveProject).not.toHaveBeenCalled()
+    expectNoUpload()
+  })
+
   it("rejects a status override supplied with a static upload token", async () => {
     const res = await upload({
       headers: { authorization: "", "x-vizdiff-status-commit-sha": sha },

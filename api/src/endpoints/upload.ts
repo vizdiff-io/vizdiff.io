@@ -119,6 +119,10 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
       } catch {
         throw new UploadAuthError("Invalid GitLab CI ID token", 401)
       }
+      const repoPath = String(claims.project_path)
+      if (statusCommitHeader !== undefined && !owners.has(repoPath)) {
+        throw new UploadAuthError("Repository is not configured in GITLAB_OIDC_AUTO_CREATE")
+      }
       baselineEligible = isProtectedBranchUpload(claims)
       statusCommitSha = await authorizeGitLabUpload(claims, {
         commitSha,
@@ -131,7 +135,7 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
       project = await resolveOidcProject(
         await Database(),
         Number(claims.project_id),
-        String(claims.project_path),
+        repoPath,
         getQueryString("key", req) ?? "",
         owners,
       )
