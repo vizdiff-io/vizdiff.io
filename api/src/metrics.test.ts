@@ -1,14 +1,11 @@
 import express from "express"
 import { EventEmitter, once } from "node:events"
+import { createServer as createTcpServer, type AddressInfo } from "node:net"
 import request from "supertest"
 import { expect, it } from "vitest"
 
-import {
-  createApiMetricsServer,
-  observeApiRequest,
-  recordDbError,
-  recordGitLabStatusPost,
-} from "./metrics"
+import { DatabasePool } from "./databasePool"
+import { createApiMetricsServer, observeApiRequest, recordGitLabStatusPost } from "./metrics"
 
 it("serves standard HTTP, identity, runtime, and domain metrics", async () => {
   const app = express()
@@ -47,7 +44,21 @@ it("serves standard HTTP, identity, runtime, and domain metrics", async () => {
     for (const code of [200, 400, 401, 403, 503]) {
       await request(server).post(`/api/upload/storybook?code=${code}`).expect(code)
     }
-    recordDbError()
+    // Accept TCP then disconnect before PostgreSQL startup, driving the checkout
+    // error path rather than the query logger or idle-client error event.
+    const brokenDatabase = createTcpServer((socket) => socket.destroy()).listen(0, "127.0.0.1")
+    await once(brokenDatabase, "listening")
+    const { port } = brokenDatabase.address() as AddressInfo
+    const pool = new DatabasePool({ host: "127.0.0.1", port, connectionTimeoutMillis: 1000 })
+    try {
+      const error = await new Promise<Error | undefined>((resolve) => {
+        pool.connect((err) => resolve(err))
+      })
+      expect(error).toBeInstanceOf(Error)
+    } finally {
+      await pool.end()
+      await new Promise<void>((resolve) => brokenDatabase.close(() => resolve()))
+    }
     recordGitLabStatusPost("ok")
     recordGitLabStatusPost("error")
 

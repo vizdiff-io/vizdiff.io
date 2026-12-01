@@ -1,5 +1,6 @@
 import "reflect-metadata" // For TypeORM
 import * as path from "path"
+import pg from "pg"
 import {
   Project,
   ScreenshotTest,
@@ -13,6 +14,7 @@ import {
 import { AdvancedConsoleLogger, DataSource, type QueryRunner } from "typeorm"
 import { fileURLToPath } from "url"
 
+import { DatabasePool } from "./databasePool"
 import {
   IS_TEST,
   POSTGRES_DATABASE,
@@ -48,6 +50,7 @@ class InstrumentedDatabaseLogger extends AdvancedConsoleLogger {
 
 const database = new DataSource({
   type: "postgres",
+  driver: { ...pg, Pool: DatabasePool },
   host: POSTGRES_HOST,
   port: POSTGRES_PORT,
   username: POSTGRES_USER,
@@ -97,7 +100,6 @@ export async function InitializeDatabase(): Promise<void> {
     const db = await Database()
     log.debug(`Database initialized: ${db.isInitialized}`)
   } catch (error) {
-    recordDbError()
     log.error(error, "Database initialization failed")
     setTimeout(() => process.exit(1), 1000).unref()
   }

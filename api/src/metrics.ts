@@ -38,7 +38,7 @@ const gitlabStatusPosts = new Counter({
 
 const dbErrors = new Counter({
   name: "vizdiff_api_db_errors_total",
-  help: "Database initialization, query, and pool errors observed by the API.",
+  help: "PostgreSQL connection checkout, query, and pool errors observed by the API.",
   registers: [registry],
 })
 

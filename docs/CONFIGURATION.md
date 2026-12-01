@@ -253,14 +253,15 @@ prom-client's built-in Node version metric retains its Node.js version label.
 | `service_build_info` | gauge | Always `1`, with the service and release version labels. |
 | `vizdiff_api_uploads_total` | counter | Matched Storybook POSTs by `outcome`: `accepted` for 2xx, `auth_rejected` for 401/403, `invalid` for other 4xx, and `error` for server errors or early disconnects. |
 | `vizdiff_api_gitlab_status_posts_total` | counter | Status posting attempts from the API by `outcome` (`ok` or `error`). Worker status posts are outside this counter. |
-| `vizdiff_api_db_errors_total` | counter | Query, connection pool, and startup database errors observed by the API. |
+| `vizdiff_api_db_errors_total` | counter | PostgreSQL connection checkout, query, and idle pool errors observed by the API. |
 
 Node.js runtime metrics use the `vizdiff_api_` prefix. HTTP route labels are matched Express
 patterns such as `/api/projects/:id`, or `unmatched`. They never contain raw URLs, IDs, or query
 strings. The code is the response status, or synthetic `499` for an early disconnect.
 The metrics listener is outside the HTTP histogram. Filter out health probes when computing a
 user-facing SLO. The histogram only measures requests that reach Express, so use ingress
-telemetry or an external probe for failures that occur before the API.
+telemetry or an external probe for failures that occur before the API. Keep `route="unmatched"`
+in aggregate API availability queries so they include failures before Express matches a route.
 
 For example, to calculate p95 latency by route for successful or redirected API responses:
 
