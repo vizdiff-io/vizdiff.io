@@ -131,6 +131,7 @@ script:
 ```
 
 The override supports merged-results pipelines in the same project as the MR source branch.
+The header also works from child pipelines of a merged-results MR pipeline.
 For cross-project MRs, omit the header. VizDiff uses its service token to
 check the signed pipeline ID and commit against the merge request's merged-results pipeline
 and verify that the requested SHA is a parent other than the first parent. A status SHA equal to

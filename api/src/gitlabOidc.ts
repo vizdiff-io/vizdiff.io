@@ -116,7 +116,7 @@ export async function authorizeGitLabUpload(
   if (statusCommitSha == undefined) {
     return commitSha
   }
-  if (c.pipeline_source !== "merge_request_event") {
+  if (c.pipeline_source !== "merge_request_event" && c.pipeline_source !== "parent_pipeline") {
     throw new UploadAuthError("A status commit override requires a GitLab merge request pipeline")
   }
   if (!/^[a-f0-9]{40}$/.test(statusCommitSha)) {
