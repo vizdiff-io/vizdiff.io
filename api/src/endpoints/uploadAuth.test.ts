@@ -205,40 +205,93 @@ describe("storybook upload authentication boundary", () => {
     expect(mocks.save).toHaveBeenCalledTimes(2)
   })
 
-  it("sends the verified status SHA to editStatus and the worker without changing build identity", async () => {
+  it.each(["merge_request_event", "parent_pipeline"])(
+    "sends the verified status SHA for %s to editStatus and the worker without changing build identity",
+    async (pipeline_source) => {
+      mocks.verify.mockResolvedValueOnce(claims({ pipeline_source }))
+      const statusSha = "c".repeat(40)
+      mocks.showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, statusSha] })
+      mocks.showPipeline.mockResolvedValueOnce({ sha, ref: "refs/merge-requests/19/merge" })
+
+      const res = await upload({ headers: { "x-vizdiff-status-commit-sha": statusSha } })
+
+      expect(res.status).not.toHaveBeenCalled()
+      expect(mocks.editStatus).toHaveBeenCalledWith(
+        42,
+        statusSha,
+        "pending",
+        expect.objectContaining({ name: "vizdiff/visual-tests/ui" }),
+      )
+      expect(mocks.createScreenshotTest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          commitSha: sha,
+          baseCommitSha: baseSha,
+          gitlabStatusCommitSha: statusSha,
+        }),
+      )
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskType: "ingest_storybook",
+          data: expect.objectContaining({
+            gitlabCheckData: {
+              projectId: 42,
+              commitSha: statusSha,
+              gitlabHost: "https://gitlab.com",
+            },
+          }),
+        }),
+      )
+    },
+  )
+
+  it("rejects a child pipeline with a branch ref even when the commit has the requested parent", async () => {
     const statusSha = "c".repeat(40)
+    mocks.verify.mockResolvedValueOnce(claims({ pipeline_source: "parent_pipeline" }))
     mocks.showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, statusSha] })
-    mocks.showPipeline.mockResolvedValueOnce({ sha, ref: "refs/merge-requests/19/merge" })
+    mocks.showPipeline.mockResolvedValueOnce({ sha, ref: "feature" })
 
     const res = await upload({ headers: { "x-vizdiff-status-commit-sha": statusSha } })
 
-    expect(res.status).not.toHaveBeenCalled()
-    expect(mocks.editStatus).toHaveBeenCalledWith(
-      42,
-      statusSha,
-      "pending",
-      expect.objectContaining({ name: "vizdiff/visual-tests/ui" }),
-    )
-    expect(mocks.createScreenshotTest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        commitSha: sha,
-        baseCommitSha: baseSha,
-        gitlabStatusCommitSha: statusSha,
-      }),
-    )
-    expect(mocks.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        taskType: "ingest_storybook",
-        data: expect.objectContaining({
-          gitlabCheckData: {
-            projectId: 42,
-            commitSha: statusSha,
-            gitlabHost: "https://gitlab.com",
-          },
-        }),
-      }),
-    )
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(res.json).toHaveBeenCalledWith({
+      error: "Signed GitLab pipeline is not the merge request's merged result",
+    })
+    expect(mocks.showPipeline).toHaveBeenCalledExactlyOnceWith(42, 91)
+    expect(mocks.editStatus).not.toHaveBeenCalled()
+    expectNoUpload()
   })
+
+  it("rejects the first parent as a child pipeline's status commit", async () => {
+    mocks.verify.mockResolvedValueOnce(claims({ pipeline_source: "parent_pipeline" }))
+    mocks.showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, "c".repeat(40)] })
+
+    const res = await upload({ headers: { "x-vizdiff-status-commit-sha": baseSha } })
+
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(res.json).toHaveBeenCalledWith({
+      error: "Status commit must be a non-first parent of the signed GitLab commit",
+    })
+    expect(mocks.showPipeline).not.toHaveBeenCalled()
+    expect(mocks.editStatus).not.toHaveBeenCalled()
+    expectNoUpload()
+  })
+
+  it.each(["push", "schedule", "web"])(
+    "rejects a status override from %s",
+    async (pipeline_source) => {
+      mocks.verify.mockResolvedValueOnce(claims({ pipeline_source }))
+
+      const res = await upload({ headers: { "x-vizdiff-status-commit-sha": "c".repeat(40) } })
+
+      expect(res.status).toHaveBeenCalledWith(403)
+      expect(res.json).toHaveBeenCalledWith({
+        error: "A status commit override requires a GitLab merge request pipeline",
+      })
+      expect(mocks.showCommit).not.toHaveBeenCalled()
+      expect(mocks.editStatus).not.toHaveBeenCalled()
+      expectNoUpload()
+    },
+  )
 
   it("rejects a status override for an unlisted repository before using GitLab credentials", async () => {
     mocks.verify.mockResolvedValueOnce(claims({ project_path: "other/site" }))
