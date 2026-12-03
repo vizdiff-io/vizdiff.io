@@ -103,7 +103,7 @@ tokens and mismatched audiences are rejected. Never print the ID token or put it
 
 ### Post merged-results status to the source commit
 
-For GitLab merged-results pipelines, optionally send
+For GitLab merged-results and merge-train pipelines, optionally send
 `x-vizdiff-status-commit-sha: $CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` when the variable is non-empty.
 Keep `x-vizdiff-commit-sha` set to `CI_COMMIT_SHA`. This changes where GitLab receives the VizDiff
 status while preserving the uploaded build commit and its baseline. Without the header, the
@@ -115,7 +115,8 @@ In a GitLab CI upload job, build the optional curl arguments before the upload:
 script:
   - |
     set --
-    if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = merged_result ] &&
+    event_type=${CI_MERGE_REQUEST_EVENT_TYPE:-}
+    if { [ "$event_type" = merged_result ] || [ "$event_type" = merge_train ]; } &&
        [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-}" ]; then
       set -- --header "x-vizdiff-status-commit-sha: $CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"
     fi
@@ -130,12 +131,14 @@ script:
       "$VIZDIFF_API_URL/api/upload/storybook?key=components"
 ```
 
-The override supports merged-results pipelines in the same project as the MR source branch.
-The header also works from child pipelines of a merged-results MR pipeline.
-For cross-project MRs, omit the header. VizDiff uses its service token to
-check the signed pipeline ID and commit against the merge request's merged-results pipeline
-and verify that the requested SHA is a parent other than the first parent. A status SHA equal to
-the signed commit needs no lookup.
+The override supports merged-results and merge-train pipelines, including their child pipelines,
+in the same project as the MR source branch. For cross-project MRs, omit the header. VizDiff
+verifies the signed pipeline ID, commit, and MR ref with its GitLab service token. For merged
+results, the requested commit must be a parent other than the first parent. For a merge train,
+it must be the current source head of an open MR in the signed project, even when GitLab
+squashes the source commits. Train statuses then land on the source commit and no longer gate
+the train. A status SHA equal to the signed commit needs no lookup because it does not redirect
+the status.
 
 ## Step 3: Sign In and Create a Project
 
