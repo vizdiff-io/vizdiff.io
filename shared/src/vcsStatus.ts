@@ -43,3 +43,22 @@ const PROJECT_KEY_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 export function isValidProjectKey(key: string): boolean {
   return PROJECT_KEY_REGEX.test(key)
 }
+
+/** Check GitLab's configured default branch without guessing from the branch name. */
+export async function shouldSkipGitLabBranchStatus(
+  branch: string | undefined,
+  getProject: () => Promise<{ default_branch: string } | { defaultBranch: string }>,
+): Promise<boolean> {
+  if (!branch || process.env.VCS_STATUS_SKIP_DEFAULT_BRANCH === "false") {
+    return false
+  }
+  try {
+    const project = await getProject()
+    const defaultBranch =
+      "default_branch" in project ? project.default_branch : project.defaultBranch
+    return defaultBranch === branch
+  } catch {
+    // If metadata is unavailable, preserve status reporting for branches that may gate MRs.
+    return false
+  }
+}

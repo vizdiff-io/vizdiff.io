@@ -228,6 +228,7 @@ export async function ingestStorybook(
   } else if (gitlabCheckData && gitlabConfigured && gitlabHost) {
     await updateGitLabCommitStatus({
       ...gitlabCheckData,
+      branch: screenshotTest.branch,
       gitlabHost,
       state: "running",
       testId: screenshotTestId,
@@ -470,6 +471,7 @@ export async function ingestStorybook(
     } else if (gitlabCheckData && gitlabConfigured && gitlabHost) {
       await updateGitLabCommitStatus({
         ...gitlabCheckData,
+        branch: screenshotTest.branch,
         gitlabHost,
         state: "failed",
         testId: screenshotTestId,
@@ -511,6 +513,7 @@ export async function ingestStorybook(
       } else if (gitlabCheckData && gitlabConfigured && gitlabHost) {
         await updateGitLabCommitStatus({
           ...gitlabCheckData,
+          branch: screenshotTest.branch,
           gitlabHost,
           state: "canceled",
           testId: screenshotTestId,

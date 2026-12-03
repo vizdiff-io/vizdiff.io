@@ -121,6 +121,7 @@ Single-host fallback: when `GITLAB_HOSTS` is unset, a single host is derived fro
 | `S3_FORCE_PATH_STYLE` | api, worker | no | `true` when `S3_ENDPOINT` set | Use path-style addressing (required by MinIO). |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` | api, worker | yes* | — | Standard AWS SDK credentials (omit when using IRSA / instance roles; for MinIO use its access/secret keys). |
 | `ENABLE_VCS_STATUS` | api, worker | no | `true` in prod/staging | Whether to post VCS commit statuses. |
+| `VCS_STATUS_SKIP_DEFAULT_BRANCH` | api, worker | no | `true` | Skip GitLab commit statuses when the build branch matches the repository’s GitLab default branch. Set to `false` to restore posting. Helm: `vcsStatusSkipDefaultBranch`. |
 | `MAX_STORIES_PER_UPLOAD` | worker | no | `1000` | Max stories processed per upload; over-limit uploads fail the build. `0` disables. |
 | `MAX_TARBALL_FILES` | worker | no | `50000` | Max number of file entries allowed in an uploaded tarball. `0` disables. |
 | `MAX_EXTRACTED_BYTES` | worker | no | `1073741824` (1 GiB) | Max total uncompressed size of an extracted tarball (zip-bomb guard). `0` disables. |

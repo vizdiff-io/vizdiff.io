@@ -370,6 +370,7 @@ export async function completeBuild(
       const reviewed = current.status === "approved" || current.status === "denied"
       await updateGitLabCommitStatus({
         ...gitlabCheckData,
+        branch: screenshotTest.branch,
         gitlabHost,
         state:
           current.status === "approved" || (!reviewed && changeCount === 0) ? "success" : "failed",

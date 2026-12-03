@@ -25,6 +25,7 @@ data:
   GITHUB_ENABLED: {{ .Values.github.enabled | quote }}
   GITLAB_OIDC_AUTO_CREATE: {{ .Values.gitlab.oidcAutoCreate | quote }}
   ENABLE_VCS_STATUS: {{ .Values.enableVcsStatus | quote }}
+  VCS_STATUS_SKIP_DEFAULT_BRANCH: {{ .Values.vcsStatusSkipDefaultBranch | quote }}
 
   # --- Postgres (non-secret connection details) ---
   POSTGRES_HOST: {{ include "vizdiff.postgresHost" . | quote }}

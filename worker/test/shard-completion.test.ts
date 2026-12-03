@@ -280,6 +280,7 @@ describe("completeBuild GitLab commit status", () => {
     expect(updateGitLabCommitStatus).toHaveBeenCalledTimes(1)
     expect(updateGitLabCommitStatus).toHaveBeenCalledWith({
       ...gitlabCheckData,
+      branch: build.branch,
       gitlabHost: GITLAB_HOST,
       state: "failed",
       testId: 7,

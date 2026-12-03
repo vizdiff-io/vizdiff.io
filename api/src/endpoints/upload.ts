@@ -285,23 +285,31 @@ export async function uploadStorybook(req: DefaultRequest, res: DefaultResponse)
 
       if (hostConfig && ENABLE_VCS_STATUS) {
         try {
-          await updateGitLabCommitStatus(project.repoId, statusCommitSha, "pending", {
-            // Include the project key so multiple projects on one repo (monorepo) report
-            // independent statuses on the same commit.
-            name: gitlabStatusContext(project.key),
-            targetUrl: `${APP_URL}/build?id=${screenshotTest.id}`,
-            description: "Queued storybook upload for rendering",
-            host: gitlabHost,
-          })
-          // GitLab doesn't return an ID for commit statuses, use 1 as a flag
-          vcsStatusId = 1
-          // Store only non-sensitive data; the worker resolves the service token by host at processing time
-          gitlabCheckData = {
-            projectId: project.repoId,
-            commitSha: statusCommitSha,
-            gitlabHost,
+          const posted = await updateGitLabCommitStatus(
+            project.repoId,
+            statusCommitSha,
+            "pending",
+            {
+              // Include the project key so multiple projects on one repo (monorepo) report
+              // independent statuses on the same commit.
+              name: gitlabStatusContext(project.key),
+              targetUrl: `${APP_URL}/build?id=${screenshotTest.id}`,
+              description: "Queued storybook upload for rendering",
+              host: gitlabHost,
+              branch,
+            },
+          )
+          if (posted) {
+            // GitLab doesn't return an ID for commit statuses, use 1 as a flag
+            vcsStatusId = 1
+            // Store only non-sensitive data; the worker resolves the service token by host at processing time
+            gitlabCheckData = {
+              projectId: project.repoId,
+              commitSha: statusCommitSha,
+              gitlabHost,
+            }
+            logChild.info(`Created GitLab commit status for ${project.repoUrl}#${statusCommitSha}`)
           }
-          logChild.info(`Created GitLab commit status for ${project.repoUrl}#${statusCommitSha}`)
         } catch (error) {
           logChild.error(error, `Failed to create GitLab commit status`)
           // Don't fail the upload if we can't create the commit status

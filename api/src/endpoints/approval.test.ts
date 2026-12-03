@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     find: vi.fn(),
     db: { getRepository: vi.fn(), transaction: vi.fn() },
     getGitLabHostConfig: vi.fn(),
-    updateGitLabCommitStatus: vi.fn().mockResolvedValue(undefined),
+    updateGitLabCommitStatus: vi.fn().mockResolvedValue(true),
   }
 })
 
@@ -49,6 +49,7 @@ function makeTest(overrides: Record<string, unknown> = {}) {
     id: 7,
     status: "unapproved",
     commitSha: sha,
+    branch: "feature",
     // The worker posted a `failed` "awaiting review" status for this build and stored no
     // status id; approval must still post the final GitLab state.
     vcsStatusId: null,
@@ -111,6 +112,7 @@ describe("approveOrDeny GitLab commit status", () => {
       targetUrl: "https://vizdiff.example.com/build?id=7",
       description: "2 visual changes approved",
       host: GITLAB_HOST,
+      branch: "feature",
     })
     expect(res.json).toHaveBeenCalledWith({ success: true })
   })
@@ -126,6 +128,7 @@ describe("approveOrDeny GitLab commit status", () => {
       targetUrl: "https://vizdiff.example.com/build?id=7",
       description: "2 visual changes denied",
       host: GITLAB_HOST,
+      branch: "feature",
     })
     expect(res.json).toHaveBeenCalledWith({ success: true })
   })
