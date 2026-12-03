@@ -135,27 +135,35 @@ export const approveOrDeny: RequestHandler = async (req, res) => {
             const changeCount = testResults.filter((r) => r.diffRatio && r.diffRatio > 0).length
 
             const statusCommitSha = test.gitlabStatusCommitSha ?? test.commitSha
-            await updateGitLabCommitStatus(test.project.repoId, statusCommitSha, state, {
-              name: gitlabStatusContext(test.project.key),
-              targetUrl: `${APP_URL}/build?id=${test.id}`,
-              description:
-                status === "approved"
-                  ? `${changeCount} visual change${changeCount === 1 ? "" : "s"} approved`
-                  : `${changeCount} visual change${changeCount === 1 ? "" : "s"} denied`,
-              host: gitlabHost,
-            })
-
-            log.info(
+            const posted = await updateGitLabCommitStatus(
+              test.project.repoId,
+              statusCommitSha,
+              state,
               {
-                approvingUserId: user.id,
-                testId: test.id,
-                projectId: test.project.repoId,
-                commitSha: statusCommitSha,
-                status,
-                state,
+                name: gitlabStatusContext(test.project.key),
+                targetUrl: `${APP_URL}/build?id=${test.id}`,
+                description:
+                  status === "approved"
+                    ? `${changeCount} visual change${changeCount === 1 ? "" : "s"} approved`
+                    : `${changeCount} visual change${changeCount === 1 ? "" : "s"} denied`,
+                host: gitlabHost,
+                branch: test.branch,
               },
-              `Updated GitLab commit status for ${test.toString()} with state: ${state}`,
             )
+
+            if (posted) {
+              log.info(
+                {
+                  approvingUserId: user.id,
+                  testId: test.id,
+                  projectId: test.project.repoId,
+                  commitSha: statusCommitSha,
+                  status,
+                  state,
+                },
+                `Updated GitLab commit status for ${test.toString()} with state: ${state}`,
+              )
+            }
           }
         }
       } catch (err) {

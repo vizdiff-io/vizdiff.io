@@ -20,12 +20,16 @@ process.env.GITLAB_HOSTS = JSON.stringify([
 ])
 
 describe("gitlab (api) service-token resolution", () => {
-  let mockGitlabClient: { Commits: { editStatus: ReturnType<typeof vi.fn> } }
+  let mockGitlabClient: {
+    Commits: { editStatus: ReturnType<typeof vi.fn> }
+    Projects: { show: ReturnType<typeof vi.fn> }
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
     mockGitlabClient = {
       Commits: { editStatus: vi.fn().mockResolvedValue({}) },
+      Projects: { show: vi.fn().mockResolvedValue({ default_branch: "trunk" }) },
     }
     // vitest 4 invokes mock implementations with `new`, so the implementation
     // must be a constructable `function` rather than a (non-constructable) arrow.
@@ -37,6 +41,7 @@ describe("gitlab (api) service-token resolution", () => {
 
   afterEach(() => {
     vi.resetAllMocks()
+    vi.unstubAllEnvs()
   })
 
   describe("getGitLabHostConfig", () => {
@@ -87,6 +92,21 @@ describe("gitlab (api) service-token resolution", () => {
         expect.objectContaining({ name: "vizdiff/visual-tests" }),
       )
       expect(recordGitLabStatusPost).toHaveBeenCalledExactlyOnceWith("ok")
+    })
+
+    it("does not record a status post or error when skipping the default branch", async () => {
+      vi.stubEnv("VCS_STATUS_SKIP_DEFAULT_BRANCH", undefined)
+      await expect(
+        updateGitLabCommitStatus(123, "abc123", "success", {
+          name: "vizdiff/visual-tests",
+          targetUrl: "https://vizdiff.io/build?id=1",
+          description: "All good",
+          branch: "trunk",
+          host: "https://gitlab.com",
+        }),
+      ).resolves.toBe(false)
+      expect(mockGitlabClient.Commits.editStatus).not.toHaveBeenCalled()
+      expect(recordGitLabStatusPost).not.toHaveBeenCalled()
     })
 
     it("propagates API errors", async () => {

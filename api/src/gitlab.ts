@@ -1,6 +1,11 @@
 import { Gitlab } from "@gitbeaker/rest"
 import https from "node:https"
-import { type GitLabHostConfig, parseGitLabHosts, resolveGitLabHost } from "shared"
+import {
+  type GitLabHostConfig,
+  parseGitLabHosts,
+  resolveGitLabHost,
+  shouldSkipGitLabBranchStatus,
+} from "shared"
 import { Agent, fetch } from "undici"
 
 import { GITLAB_HOST } from "./environment"
@@ -140,10 +145,18 @@ export async function updateGitLabCommitStatus(
     targetUrl: string
     description: string
     host?: string
+    branch?: string
   },
-): Promise<void> {
+): Promise<boolean> {
   try {
     const client = getGitLabClient(options.host ?? GITLAB_HOST)
+    if (await shouldSkipGitLabBranchStatus(options.branch, () => client.Projects.show(projectId))) {
+      log.debug(
+        { projectId, branch: options.branch },
+        "Skipping GitLab status for the default branch",
+      )
+      return false
+    }
     await client.Commits.editStatus(projectId, commitSha, state, {
       name: options.name,
       targetUrl: options.targetUrl,
@@ -154,6 +167,7 @@ export async function updateGitLabCommitStatus(
     log.debug(
       `Updated GitLab commit status for project ${projectId}, commit ${commitSha}: ${state}`,
     )
+    return true
   } catch (error) {
     recordGitLabStatusPost("error")
     log.error(

@@ -219,6 +219,7 @@ export async function postBuildFailedStatus(
       // updateGitLabCommitStatus never throws (it logs failures internally).
       await updateGitLabCommitStatus({
         ...resolved.gitlabCheckData,
+        branch: screenshotTest.branch,
         gitlabHost,
         state: "failed",
         testId: screenshotTest.id,

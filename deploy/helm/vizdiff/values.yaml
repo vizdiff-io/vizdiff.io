@@ -136,6 +136,8 @@ s3:
 # -- ENABLE_VCS_STATUS: post commit/MR statuses to VCS. Defaults to "true" so
 # self-hosted prod posts statuses; set false to disable.
 enableVcsStatus: true
+# -- Suppress GitLab status posts for builds of the repository’s configured default branch.
+vcsStatusSkipDefaultBranch: true
 
 serviceAccount:
   # -- Create a ServiceAccount for the api/worker pods.

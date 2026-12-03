@@ -35,12 +35,14 @@ process.env.GITLAB_HOSTS = JSON.stringify([
 describe("gitlab (worker)", () => {
   let mockGitlabClient: {
     Commits: { editStatus: ReturnType<typeof vi.fn> }
+    Projects: { show: ReturnType<typeof vi.fn> }
   }
 
   beforeEach(() => {
     vi.clearAllMocks()
 
     mockGitlabClient = {
+      Projects: { show: vi.fn().mockResolvedValue({ default_branch: "trunk" }) },
       Commits: {
         editStatus: vi.fn().mockResolvedValue({}),
       },
@@ -56,6 +58,7 @@ describe("gitlab (worker)", () => {
 
   afterEach(() => {
     vi.resetAllMocks()
+    vi.unstubAllEnvs()
   })
 
   describe("getGitLabHostConfig", () => {
@@ -116,6 +119,20 @@ describe("gitlab (worker)", () => {
       afterEach(() => {
         mockEnvironment.ENABLE_VCS_STATUS = false
       })
+
+      it.each(["running", "success", "failed", "canceled"] as const)(
+        "skips a %s update for a default branch build",
+        async (state) => {
+          vi.stubEnv("VCS_STATUS_SKIP_DEFAULT_BRANCH", undefined)
+          await updateGitLabCommitStatus({ ...statusUpdate, branch: "trunk", state })
+          expect(mockGitlabClient.Commits.editStatus).not.toHaveBeenCalled()
+          expect(log.debug).toHaveBeenCalledWith(
+            { projectId: 123, branch: "trunk" },
+            "Skipping GitLab status for the default branch",
+          )
+          expect(log.error).not.toHaveBeenCalled()
+        },
+      )
 
       it("downgrades a redundant running->running transition error to debug", async () => {
         mockGitlabClient.Commits.editStatus.mockRejectedValue(new Error(transitionMessage))

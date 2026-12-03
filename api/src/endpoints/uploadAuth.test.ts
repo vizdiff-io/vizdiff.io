@@ -135,7 +135,10 @@ describe("storybook upload authentication boundary", () => {
     mocks.verify.mockResolvedValue(claims())
     mocks.resolveProject.mockResolvedValue(project)
     mocks.getProjectByToken.mockResolvedValue(project)
-    mocks.showProject.mockResolvedValue({ path_with_namespace: "example/site" })
+    mocks.showProject.mockResolvedValue({
+      path_with_namespace: "example/site",
+      default_branch: "main",
+    })
     mocks.createScreenshotTest.mockResolvedValue({ id: 23 })
   })
   afterEach(() => vi.unstubAllEnvs())
@@ -405,13 +408,19 @@ describe("storybook upload authentication boundary", () => {
     expectNoUpload()
   })
 
-  it("records protected push baselines as eligible", async () => {
+  it.each([
+    ["main", undefined, false],
+    ["trunk", undefined, false],
+    ["main", "false", true],
+  ])("stores the %s baseline with skip configured as %s", async (branch, setting, postsStatus) => {
+    vi.stubEnv("VCS_STATUS_SKIP_DEFAULT_BRANCH", setting)
+    mocks.showProject.mockResolvedValue({ default_branch: branch })
     mocks.verify.mockResolvedValueOnce(
-      claims({ ref: "main", ref_protected: "true", pipeline_source: "push" }),
+      claims({ ref: branch, ref_protected: "true", pipeline_source: "push" }),
     )
     const res = await upload({
       headers: {
-        "x-vizdiff-branch": "main",
+        "x-vizdiff-branch": branch,
         "x-vizdiff-pr-number": "",
         "x-vizdiff-base-branch": "",
         "x-vizdiff-base-commit-sha": "",
@@ -419,8 +428,25 @@ describe("storybook upload authentication boundary", () => {
     })
     expect(res.status).not.toHaveBeenCalled()
     expect(mocks.createScreenshotTest).toHaveBeenCalledWith(
-      expect.objectContaining({ baselineEligible: true, branch: "main" }),
+      expect.objectContaining({ baselineEligible: true, branch }),
     )
+    if (postsStatus) {
+      expect(mocks.editStatus).toHaveBeenCalledExactlyOnceWith(
+        42,
+        sha,
+        "pending",
+        expect.any(Object),
+      )
+      expect(mocks.showProject).not.toHaveBeenCalled()
+    } else {
+      expect(mocks.editStatus).not.toHaveBeenCalled()
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskType: "ingest_storybook",
+          data: expect.objectContaining({ gitlabCheckData: undefined }),
+        }),
+      )
+    }
   })
 
   it.each([
