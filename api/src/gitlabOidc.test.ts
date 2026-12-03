@@ -244,6 +244,7 @@ describe("GitLab upload trust", () => {
     })
 
     it("fails closed when GitLab cannot verify the commit", async () => {
+      mockCommitAndPipeline()
       showCommit.mockReset().mockRejectedValueOnce(new Error("GitLab unreachable"))
       await expect(
         authorizeGitLabUpload(claims, { ...upload, statusCommitSha: source }),

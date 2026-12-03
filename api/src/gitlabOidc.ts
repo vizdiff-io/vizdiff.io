@@ -138,9 +138,46 @@ export async function authorizeGitLabUpload(
 
   const projectId = Number(c.project_id)
   let client
-  let commit
+  let pipeline
   try {
     client = getGitLabClient(GITLAB_ISSUER)
+    pipeline = await client.Pipelines.show(projectId, pipelineId)
+  } catch (error) {
+    const cause = (error as { cause?: { response?: { status?: number } } } | null)?.cause
+    if (cause?.response?.status === 404) {
+      throw new UploadAuthError("Signed GitLab pipeline was not found in the upload project")
+    }
+    throw new UploadAuthError("Could not verify the GitLab merged-results pipeline", 502)
+  }
+  // The signed pipeline binds this upload to the exact MR and synthetic commit.
+  if (pipeline.sha !== commitSha) {
+    throw new UploadAuthError("Signed GitLab pipeline is not the merge request's merged result")
+  }
+  if (prNumber != undefined && pipeline.ref === `refs/merge-requests/${prNumber}/train`) {
+    // A squashed train can have a synthetic second parent instead of the MR source HEAD.
+    let isCurrentHead
+    try {
+      const mr = await client.MergeRequests.show(projectId, prNumber)
+      isCurrentHead =
+        mr.state === "opened" && mr.target_project_id === projectId && mr.sha === statusCommitSha
+    } catch {
+      throw new UploadAuthError(
+        "Could not verify merge train source HEAD with the GitLab service token",
+      )
+    }
+    if (!isCurrentHead) {
+      throw new UploadAuthError(
+        "Merge train status commit must be the current source HEAD of an open merge request in the signed project",
+      )
+    }
+    return statusCommitSha
+  }
+  if (pipeline.ref !== `refs/merge-requests/${prNumber}/merge`) {
+    throw new UploadAuthError("Signed GitLab pipeline is not the merge request's merged result")
+  }
+
+  let commit
+  try {
     commit = await client.Commits.show(projectId, commitSha)
   } catch {
     throw new UploadAuthError("Could not verify status commit against GitLab", 502)
@@ -156,23 +193,6 @@ export async function authorizeGitLabUpload(
       "Status commit must be a non-first parent of the signed GitLab commit",
     )
   }
-
-  // A detached MR can also run on a merge commit. Verify the signed pipeline's
-  // internal ref before treating the commit's parents as target and source.
-  let pipeline
-  try {
-    pipeline = await client.Pipelines.show(projectId, pipelineId)
-  } catch (error) {
-    const cause = (error as { cause?: { response?: { status?: number } } } | null)?.cause
-    if (cause?.response?.status === 404) {
-      throw new UploadAuthError("Signed GitLab pipeline was not found in the upload project")
-    }
-    throw new UploadAuthError("Could not verify the GitLab merged-results pipeline", 502)
-  }
-  if (pipeline.sha !== commitSha || pipeline.ref !== `refs/merge-requests/${prNumber}/merge`) {
-    throw new UploadAuthError("Signed GitLab pipeline is not the merge request's merged result")
-  }
-
   return statusCommitSha
 }
 

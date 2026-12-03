@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
     showProject: vi.fn(),
     showCommit: vi.fn(),
     showPipeline: vi.fn(),
+    showMergeRequest: vi.fn(),
     editStatus: vi.fn(),
     s3Upload: vi.fn(),
     uploadDone: vi.fn().mockResolvedValue({}),
@@ -43,6 +44,7 @@ vi.mock("@gitbeaker/rest", () => ({
     Projects = { show: mocks.showProject }
     Commits = { show: mocks.showCommit, editStatus: mocks.editStatus }
     Pipelines = { show: mocks.showPipeline }
+    MergeRequests = { show: mocks.showMergeRequest }
   },
 }))
 vi.mock("../github", () => ({
@@ -123,6 +125,8 @@ function expectNoUpload() {
 describe("storybook upload authentication boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.showCommit.mockReset()
+    mocks.showPipeline.mockReset()
     vi.stubEnv("GITLAB_OIDC_AUTO_CREATE", "example/site=owner@example.com")
     vi.stubEnv(
       "GITLAB_HOSTS",
@@ -244,6 +248,90 @@ describe("storybook upload authentication boundary", () => {
     },
   )
 
+  describe("merge-train status overrides", () => {
+    const head = "c".repeat(40)
+    const otherHead = "d".repeat(40)
+    const trainRef = "refs/merge-requests/19/train"
+    const mr = { state: "opened", target_project_id: 42, sha: head }
+
+    beforeEach(() => {
+      mocks.showPipeline.mockResolvedValue({ sha, ref: trainRef })
+      mocks.showMergeRequest.mockReset().mockResolvedValue(mr)
+    })
+
+    it.each([
+      ["squashed", "e".repeat(40), "merge_request_event"],
+      ["non-squashed child", head, "parent_pipeline"],
+    ])(
+      "posts status to the source head for a %s train",
+      async (_kind, secondParent, pipeline_source) => {
+        mocks.verify.mockResolvedValueOnce(claims({ pipeline_source }))
+        mocks.showCommit.mockResolvedValue({ id: sha, parent_ids: [baseSha, secondParent] })
+
+        const res = await upload({ headers: { "x-vizdiff-status-commit-sha": head } })
+
+        expect(res.status).not.toHaveBeenCalled()
+        expect(mocks.showPipeline).toHaveBeenCalledExactlyOnceWith(42, 91)
+        expect(mocks.showMergeRequest).toHaveBeenCalledExactlyOnceWith(42, 19)
+        expect(mocks.showCommit).not.toHaveBeenCalled()
+        expect(mocks.editStatus).toHaveBeenCalledExactlyOnceWith(
+          42,
+          head,
+          "pending",
+          expect.any(Object),
+        )
+        expect(mocks.createScreenshotTest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            commitSha: sha,
+            baseCommitSha: baseSha,
+            gitlabStatusCommitSha: head,
+          }),
+        )
+      },
+    )
+
+    it.each([
+      ["stale head", head, { ...mr, sha: otherHead }],
+      ["another MR's SHA", otherHead, mr],
+      ["closed MR", head, { ...mr, state: "closed" }],
+      ["another target project", head, { ...mr, target_project_id: 43 }],
+    ])("rejects a train override for %s", async (_reason, statusSha, mergeRequest) => {
+      mocks.showMergeRequest.mockResolvedValueOnce(mergeRequest)
+      const res = await upload({ headers: { "x-vizdiff-status-commit-sha": statusSha } })
+      expect(res.status).toHaveBeenCalledWith(403)
+      expect(mocks.showMergeRequest).toHaveBeenCalledExactlyOnceWith(42, 19)
+      expect(mocks.editStatus).not.toHaveBeenCalled()
+      expectNoUpload()
+    })
+
+    it.each([
+      ["refs/merge-requests/21/train", sha],
+      [trainRef, otherHead],
+    ])(
+      "rejects mismatched train ref %s or pipeline SHA %s before querying the MR",
+      async (ref, pipelineSha) => {
+        mocks.showPipeline.mockResolvedValueOnce({ ref, sha: pipelineSha })
+        const res = await upload({ headers: { "x-vizdiff-status-commit-sha": head } })
+        expect(res.status).toHaveBeenCalledWith(403)
+        expect(mocks.showMergeRequest).not.toHaveBeenCalled()
+        expectNoUpload()
+      },
+    )
+
+    it.each([403, 503])("fails closed with 403 when the MR lookup returns %i", async (status) => {
+      mocks.showMergeRequest.mockRejectedValueOnce(
+        new Error("GitLab API error", { cause: { response: { status } } }),
+      )
+      const res = await upload({ headers: { "x-vizdiff-status-commit-sha": head } })
+      expect(res.status).toHaveBeenCalledWith(403)
+      expect(res.json).toHaveBeenCalledWith({
+        error: "Could not verify merge train source HEAD with the GitLab service token",
+      })
+      expect(mocks.editStatus).not.toHaveBeenCalled()
+      expectNoUpload()
+    })
+  })
+
   it("rejects a child pipeline with a branch ref even when the commit has the requested parent", async () => {
     const statusSha = "c".repeat(40)
     mocks.verify.mockResolvedValueOnce(claims({ pipeline_source: "parent_pipeline" }))
@@ -263,6 +351,7 @@ describe("storybook upload authentication boundary", () => {
 
   it("rejects the first parent as a child pipeline's status commit", async () => {
     mocks.verify.mockResolvedValueOnce(claims({ pipeline_source: "parent_pipeline" }))
+    mocks.showPipeline.mockResolvedValueOnce({ sha, ref: "refs/merge-requests/19/merge" })
     mocks.showCommit.mockResolvedValueOnce({ id: sha, parent_ids: [baseSha, "c".repeat(40)] })
 
     const res = await upload({ headers: { "x-vizdiff-status-commit-sha": baseSha } })
@@ -271,7 +360,7 @@ describe("storybook upload authentication boundary", () => {
     expect(res.json).toHaveBeenCalledWith({
       error: "Status commit must be a non-first parent of the signed GitLab commit",
     })
-    expect(mocks.showPipeline).not.toHaveBeenCalled()
+    expect(mocks.showPipeline).toHaveBeenCalledExactlyOnceWith(42, 91)
     expect(mocks.editStatus).not.toHaveBeenCalled()
     expectNoUpload()
   })
