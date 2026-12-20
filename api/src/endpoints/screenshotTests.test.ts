@@ -2,8 +2,8 @@ import { Project, ScreenshotTest, TestResult, User } from "shared"
 import type { ScreenshotTestStatus } from "shared"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { get as getTest, listActivity } from "./screenshotTests"
-import type { ScreenshotTestSummaryResponse, TestResponse } from "../apiTypes"
+import { get as getTest, list, listActivity } from "./screenshotTests"
+import type { BuildsListResponse, ScreenshotTestSummaryResponse, TestResponse } from "../apiTypes"
 import { Database } from "../database"
 import { getAccessibleProjectIds } from "../projectAccess"
 
@@ -46,6 +46,8 @@ vi.mock("../s3", async (importOriginal) => {
  */
 describe("screenshot test endpoints", () => {
   let user: User
+  let projectId: number
+  let rerunId: number
   let runningBuildId = 0
   let legacyBuildId = 0
   let countedBuildId = 0
@@ -75,6 +77,7 @@ describe("screenshot test endpoints", () => {
         repoUrl: "https://github.com/tests/gamma",
       })
       await manager.save(project)
+      projectId = project.id
 
       const createBuild = async (
         buildNumber: number,
@@ -177,6 +180,28 @@ describe("screenshot test endpoints", () => {
           diagnostics: null,
         },
         { conflictPaths: ["screenshotTest", "storyId"] },
+      )
+
+      await createBuild(6, "approved", null, ["old"])
+      // All current builds share the transaction timestamp. Backdate five so activity
+      // has to order by both time and ID and exclude the oldest build.
+      for (let n = 7; n <= 11; n++) {
+        const id = await createBuild(n, "approved", null, [])
+        await manager.update(ScreenshotTest, id, { createdAt: new Date("2020-01-01") })
+      }
+
+      // Only in this suite's throwaway schema, allow historical duplicate runs and
+      // story rows. Normal writes above use the current unique indexes and upserts.
+      await manager.query('DROP INDEX "IDX_project_id_build_number"')
+      await manager.query('DROP INDEX "IDX_test_results_test_story"')
+      rerunId = await createBuild(6, "running", null, [])
+      await manager.query(
+        `INSERT INTO test_results (screenshot_test_id, story_id, name, new_image_url, change_status)
+         VALUES ($1, 'a', 'a', 'a.png', 'changed'),
+                ($1, 'a', 'a', 'a.png', 'unchanged'),
+                ($1, 'b', 'b', 'b.png', 'changed'),
+                ($1, 'c', 'c', 'c.png', 'new')`,
+        [rerunId],
       )
     })
   })
@@ -307,12 +332,46 @@ describe("screenshot test endpoints", () => {
     expect(res.body).toEqual({ error: "Screenshot test not found" })
   })
 
+  it("paginates latest runs and counts only the last result for each story", async () => {
+    const page = async (offset: number) => {
+      const res = createMockRes()
+      const req = {
+        params: { projectId: String(projectId) },
+        query: { limit: "3", offset: String(offset) },
+      }
+      await list(req as never, res as never)
+      expect(res.statusCode).toBe(200)
+      return res.body as BuildsListResponse
+    }
+
+    const first = await page(0)
+    expect(first.hasMore).toBe(true)
+    expect(first.builds).toMatchObject([
+      { id: rerunId, stories: 3, changes: 2 },
+      { id: diagnosticsBuildId, stories: 2, changes: 0 },
+      { id: heartbeatBuildId, stories: 0, changes: 0 },
+    ])
+    const second = await page(3)
+    expect(second.hasMore).toBe(true)
+    expect(second.builds.map((b) => b.id)).toEqual([countedBuildId, legacyBuildId, runningBuildId])
+    expect((await page(6)).builds.map((b) => b.buildNumber)).toEqual([11, 10, 9])
+    const last = await page(9)
+    expect(last.builds.map((b) => b.buildNumber)).toEqual([8, 7])
+    expect(last.hasMore).toBe(false)
+    expect(await page(11)).toEqual({ builds: [], hasMore: false })
+  })
+
   it("GET /api/activity returns deduplicated per-story test counts", async () => {
     const res = createMockRes()
     await listActivity({} as never, res as never)
 
     expect(res.statusCode).toBe(200)
     const responses = res.body as ScreenshotTestSummaryResponse[]
+
+    expect(responses).toHaveLength(10)
+    expect(responses.find((test) => test.id === rerunId)?.stories).toBe(3)
+    expect(responses.filter((test) => test.buildNumber === 6)).toHaveLength(1)
+    expect(responses.slice(0, 6).every((test) => test.buildNumber <= 6)).toBe(true)
 
     const counted = responses.find((test) => test.id === countedBuildId)
     expect(counted).toBeDefined()
