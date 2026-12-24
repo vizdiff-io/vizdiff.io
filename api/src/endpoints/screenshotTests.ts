@@ -92,7 +92,7 @@ export const list: RequestHandler = async (req, res) => {
   }
 
   const screenshotTestTable = db.getRepository(ScreenshotTest)
-  const screenshotTestsWithStats = await screenshotTestTable
+  const [pageSql, parameters] = screenshotTestTable
     .createQueryBuilder("screenshot_test")
     .innerJoin(
       (qb) =>
@@ -103,40 +103,6 @@ export const list: RequestHandler = async (req, res) => {
           .groupBy("st.build_number"),
       "latest_tests",
       "latest_tests.latest_id = screenshot_test.id",
-    )
-    .leftJoin(
-      (qb) =>
-        qb
-          .select([
-            "tr.screenshotTestId as screenshotTestId",
-            "COUNT(DISTINCT tr.story_id) as testcount",
-            "SUM(CASE WHEN tr.changeStatus = 'changed' OR tr.changeStatus = 'new' THEN 1 ELSE 0 END) as changecount",
-          ])
-          .from(
-            (subQuery) =>
-              subQuery
-                .select([
-                  "tr2.screenshot_test_id as screenshotTestId",
-                  "tr2.name as testName",
-                  "tr2.story_id as story_id",
-                  "tr2.change_status as changeStatus",
-                  "ROW_NUMBER() OVER (PARTITION BY tr2.screenshot_test_id, tr2.story_id ORDER BY tr2.id DESC) as rn",
-                ])
-                .from("test_results", "tr2")
-                // Constrain the window scan to this project's tests. screenshot_test_id is part of
-                // the PARTITION BY key, so dropping whole partitions cannot change row numbers, and
-                // the outer join only ever matches this project's tests anyway.
-                .where(
-                  "tr2.screenshot_test_id IN " +
-                    "(SELECT st2.id FROM screenshot_tests st2 WHERE st2.project_id = :projectId)",
-                  { projectId },
-                ),
-            "tr",
-          )
-          .where("tr.rn = 1")
-          .groupBy("tr.screenshotTestId"),
-      "test_counts",
-      "test_counts.screenshotTestId = screenshot_test.id",
     )
     .select([
       "screenshot_test.id",
@@ -150,8 +116,6 @@ export const list: RequestHandler = async (req, res) => {
       "screenshot_test.uploadId as screenshot_test_upload_id",
       "screenshot_test.status as screenshot_test_status",
       "screenshot_test.tag as screenshot_test_tag",
-      "COALESCE(test_counts.testcount, '0') as testcount",
-      "COALESCE(test_counts.changecount, '0') as changecount",
     ])
     .where("screenshot_test.project = :projectId", { projectId })
     .orderBy("screenshot_test.createdAt", "DESC")
@@ -160,7 +124,27 @@ export const list: RequestHandler = async (req, res) => {
     .offset(offset)
     // Fetch one extra row to detect whether more builds exist beyond this page.
     .limit(limit + 1)
-    .getRawMany<ScreenshotTestWithStats>()
+    .getQueryAndParameters()
+
+  // LATERAL keeps each result lookup scoped to one run on the page. COUNT returns
+  // zero even for a run with no results. Only the latest retry determines a change.
+  const screenshotTestsWithStats = await db.query<ScreenshotTestWithStats[]>(
+    `WITH page AS (${pageSql})
+     SELECT page.*, counts.testcount, counts.changecount
+     FROM page
+     CROSS JOIN LATERAL (
+       SELECT COUNT(*) AS testcount,
+              COUNT(*) FILTER (WHERE change_status IN ('changed', 'new')) AS changecount
+       FROM (
+         SELECT DISTINCT ON (story_id) change_status
+         FROM test_results
+         WHERE screenshot_test_id = page.screenshot_test_id
+         ORDER BY story_id, id DESC
+       ) latest
+     ) counts
+     ORDER BY page.screenshot_test_created_at DESC, page.screenshot_test_id DESC`,
+    parameters,
+  )
 
   // Trim the sentinel row used to compute hasMore.
   const hasMore = screenshotTestsWithStats.length > limit
@@ -314,7 +298,7 @@ export const listActivity: RequestHandler = async (_req, res) => {
     return
   }
 
-  const innerQuery = screenshotTestTable
+  const page = screenshotTestTable
     .createQueryBuilder("screenshot_test")
     .innerJoin("screenshot_test.project", "project")
     .innerJoin(
@@ -333,38 +317,6 @@ export const listActivity: RequestHandler = async (_req, res) => {
       "latest_tests",
       "latest_tests.latest_id = screenshot_test.id",
     )
-    .leftJoin(
-      (qb) =>
-        qb
-          .select([
-            "tr.screenshotTestId as screenshotTestId",
-            "COUNT(DISTINCT tr.story_id) as testcount",
-          ])
-          .from(
-            (subQuery) =>
-              subQuery
-                .select([
-                  "tr2.screenshot_test_id as screenshotTestId",
-                  "tr2.name as testName",
-                  "tr2.story_id as story_id",
-                  "ROW_NUMBER() OVER (PARTITION BY tr2.screenshot_test_id, tr2.story_id ORDER BY tr2.id DESC) as rn",
-                ])
-                .from("test_results", "tr2")
-                // Constrain the window scan to the accessible projects' tests. screenshot_test_id
-                // is part of the PARTITION BY key, so dropping whole partitions cannot change row
-                // numbers, and the outer join only ever matches these projects' tests anyway.
-                .where(
-                  "tr2.screenshot_test_id IN " +
-                    "(SELECT st2.id FROM screenshot_tests st2 WHERE st2.project_id IN (:...projectIds))",
-                  { projectIds },
-                ),
-            "tr",
-          )
-          .where("tr.rn = 1")
-          .groupBy("tr.screenshotTestId"),
-      "test_counts",
-      "test_counts.screenshotTestId = screenshot_test.id",
-    )
     .select([
       "screenshot_test.id as screenshot_test_id",
       "screenshot_test.createdAt as screenshot_test_created_at",
@@ -381,18 +333,24 @@ export const listActivity: RequestHandler = async (_req, res) => {
       "project.name as project_name",
       "project.vcs_provider as project_vcs_provider",
       "project.repo_url as project_repo_url",
-      "COALESCE(test_counts.testcount, '0') as testcount",
     ])
     .orderBy("screenshot_test.createdAt", "DESC")
-
-  const screenshotTests = (await db
-    .createQueryBuilder()
-    .select("*")
-    .from("(" + innerQuery.getQuery() + ")", "activity")
-    .setParameters(innerQuery.getParameters())
-    .orderBy("activity.screenshot_test_created_at", "DESC")
+    .addOrderBy("screenshot_test.id", "DESC")
     .limit(10)
-    .execute()) as ActivityQueryResult[]
+
+  // Activity only needs story counts, so retries need no status lookup.
+  const screenshotTests = await db
+    .createQueryBuilder()
+    .addCommonTableExpression(page, "activity")
+    .select("activity.*")
+    .addSelect(
+      "(SELECT COUNT(DISTINCT story_id) FROM test_results WHERE screenshot_test_id = activity.screenshot_test_id)",
+      "testcount",
+    )
+    .from("activity", "activity")
+    .orderBy("activity.screenshot_test_created_at", "DESC")
+    .addOrderBy("activity.screenshot_test_id", "DESC")
+    .getRawMany<ActivityQueryResult>()
 
   const responses: ScreenshotTestSummaryResponse[] = screenshotTests.map((test) => ({
     id: test.screenshot_test_id,
